@@ -225,7 +225,9 @@ Optional: add `--with-read-guard` to also wire `track-reads.sh` +
 versions enforce read-before-edit natively, so only install it for older
 versions. `--with-comment-guard` blocks edits that add comments or docstrings,
 and `--with-em-dash-guard` blocks em dashes in prose files; both are house
-style, so offer them rather than assuming them.
+style, so offer them rather than assuming them. `--with-claude-md-nudge` has
+Claude propose `CLAUDE.md` lines once per session after repeated guardrail
+hits; it costs an extra turn when it fires, so offer it too.
 
 Reference: `hooks/README.md` for full hook documentation and manual-install snippets.
 

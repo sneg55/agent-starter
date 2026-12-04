@@ -154,6 +154,8 @@ anything special during normal work - the loop runs around you.
   your `feedback` memories, and proposes concrete changes - a new project rule
   below, a hook threshold tweak, a lint rule, or an ADR. Nothing is applied without
   your approval.
+- **Capture in session (opt-in):** with `--with-claude-md-nudge`, a session that trips
+  the guardrails 3+ times ends with a proposed `CLAUDE.md` addition, for your approval.
 - **Measure:** each reflection writes `.harness/reflections/YYYY-MM-DD.md` with a
   metric snapshot (`recurring_events`). Compare across reflections to confirm a
   promoted rule actually reduced the mistakes it targeted.

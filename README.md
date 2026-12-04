@@ -84,7 +84,7 @@ Install all skills globally with [npx skills](https://github.com/vercel-labs/ski
 
 ### Hooks
 
-Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defaults; `install.sh` wires them into `~/.claude`, and five more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
+Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defaults; `install.sh` wires them into `~/.claude`, and six more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
 
 | Hook | Fires on | What it does |
 |------|----------|--------------|
@@ -100,6 +100,7 @@ Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defau
 | `track-reads.sh` + `require-read-before-edit.sh` | Read / Write+Edit | Opt-in (`--with-read-guard`): blocks edits to files not read this session. |
 | `check-new-comments.py` | Write/Edit/MultiEdit | Opt-in (`--with-comment-guard`): blocks edits that add comments or docstrings. Toolchain directives pass. |
 | `check-em-dash.py` | Write/Edit | Opt-in (`--with-em-dash-guard`): blocks em dashes in `.md` / `.mdx` / `.markdown`. |
+| `suggest-claude-md-update.sh` | Stop | Opt-in (`--with-claude-md-nudge`): once per session, after 3+ guardrail events, has Claude propose `CLAUDE.md` lines for your approval. |
 | `dep-vuln-scan.py` | Bash | Opt-in (`--with-dep-vuln-gate`): on `git commit` and PR/MR creation, reports known advisories in tracked lockfiles. Never blocks. Needs osv-scanner. |
 | `lib/log-event.sh` | called by hooks | Appends one JSON event to `.harness/ledger.jsonl` (the loop's signal capture). |
 | `harness-ledger-stats.sh` | on demand | Computes the `recurring_events` metric over the ledger, merged across worktrees. |

@@ -273,7 +273,7 @@ Hook behavior (wired by default):
 
 Requires `jq` and `python3`.
 
-Optional: `--with-read-guard` also wires `track-reads.sh` + `require-read-before-edit.sh`. Recent Claude Code versions enforce read-before-edit natively, so only add it for older versions. `--with-comment-guard` blocks edits that add comments or docstrings; `--with-em-dash-guard` blocks em dashes in `.md`/`.mdx`/`.markdown`. Both are house style rather than correctness rules, so ask before wiring them.
+Optional: `--with-read-guard` also wires `track-reads.sh` + `require-read-before-edit.sh`. Recent Claude Code versions enforce read-before-edit natively, so only add it for older versions. `--with-comment-guard` blocks edits that add comments or docstrings; `--with-em-dash-guard` blocks em dashes in `.md`/`.mdx`/`.markdown`. Both are house style rather than correctness rules, so ask before wiring them. `--with-claude-md-nudge` has Claude propose `CLAUDE.md` lines once per session after repeated guardrail hits; it costs an extra turn when it fires, so offer it too.
 
 ### 6. Install skills (if selected and not already installed)
 
