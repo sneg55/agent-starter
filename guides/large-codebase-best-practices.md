@@ -223,6 +223,24 @@ Example rules structure:
 └── security.md         # "Never commit secrets, scan before push"
 ```
 
+### What loads at launch, and what loads on demand
+
+Claude Code loads the `CLAUDE.md` in the working directory and in every directory above it at launch. A `CLAUDE.md` in a subdirectory (`services/api/CLAUDE.md`) loads the first time Claude reads, writes, or edits a file there. So the root file is a cost paid in every session, and subdirectory files cost nothing until the work reaches them.
+
+- **Root:** pointers and the gotchas that apply everywhere. Anything else is noise for most tasks.
+- **Subdirectory:** that area's conventions and its own test and lint commands, so a change to one service does not run the whole suite.
+- **Start in the subdirectory** you are working on. The parent files still load.
+- **Rules:** a `.claude/rules/` file without frontmatter loads every session, the same as the root file. Scope one to an area so it loads only when Claude touches a matching file:
+
+```markdown
+---
+paths:
+  - "src/api/**/*.ts"
+---
+```
+
+Expertise that only some tasks need (a deploy procedure, a review checklist) belongs in a skill, which loads on demand, rather than in any of these files.
+
 ---
 
 ## 8. Lazy Loading Everything
@@ -399,6 +417,38 @@ if (isSharedPath(path)) {
   if (secrets.length > 0) throw new SecretDetectedError(secrets)
 }
 ```
+
+---
+
+## 16. Navigation Setup for Claude Code
+
+Claude Code navigates by agentic search: it reads files, greps, and follows references in the live tree, with no index to go stale. It works best when it knows where to look and is not distracted by files nobody edits. Source: Anthropic, [How Claude Code works in large codebases](https://claude.com/resources/articles/how-claude-code-works-in-large-codebases-best-practices-and-where-to-start).
+
+### Code intelligence (LSP)
+
+Grepping a common function name returns every string match, and Claude spends context opening files to filter them. A language server returns only the references to that symbol, and tells apart identically named functions. Install the `<language>-lsp` plugin from the `claude-plugins-official` marketplace with `--scope project`, so the setting is committed, and put the server binary it names on the PATH of the shell that starts `claude`. The binary is a separate install, and the `/plugin` Errors tab reports it when missing. Cloud sessions do not start plugin language servers. `/adopt-project` lists the plugins a repo's languages call for and which binaries are missing.
+
+### Keep generated files out of reads
+
+Commit `permissions.deny` rules in `.claude/settings.json` so every developer gets the same exclusions:
+
+```json
+{ "permissions": { "deny": ["Read(/web/dist/**)", "Read(/**/*.min.js)", "Read(/**/*.meta)"] } }
+```
+
+A leading `/` anchors at the project root; `./` and a bare path anchor at the current directory. Read rules also apply, best effort, to Grep, Glob, and the Bash file commands Claude Code recognizes. A `grep -r` from a parent directory and scripts that open files themselves still get through. Leave lockfiles readable, since dependency tooling works from them.
+
+### A codebase map
+
+When directory names do not explain themselves, a short markdown file at the root listing each top-level folder with one line about it gives Claude a table of contents to read before opening files. With hundreds of top-level folders, keep the root map to the highest level and let subdirectory `CLAUDE.md` files describe the next.
+
+### Split exploration from editing
+
+For a large change, have a read-only subagent map the subsystem and write its findings to a file. The main session then edits with the whole picture, without the exploration's file dumps in its context.
+
+### Review the setup when models change
+
+Instructions written for one model can hold back the next: a rule to refactor one file at a time blocks the coordinated cross-file edits a newer model handles well. Hooks that compensate for a missing feature become overhead once the feature ships, as with this repo's read-before-edit pair. Review the `CLAUDE.md` files, rules, hooks, and skills every three to six months, and after a major model release.
 
 ---
 
