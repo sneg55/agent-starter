@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 AUDIT="$ROOT/skills/adopt-project/scripts/harness_audit.py"
 PY=$(command -v python3)
-GIT_DIR_BIN=$(dirname "$(command -v git)")
+GIT_BIN=$(command -v git)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -26,8 +26,9 @@ FAKEBIN="$WORK/bin"
 mkdir -p "$FAKEBIN"
 printf '#!/bin/sh\n' > "$FAKEBIN/pyright-langserver"
 chmod +x "$FAKEBIN/pyright-langserver"
+ln -s "$GIT_BIN" "$FAKEBIN/git"
 
-OUT=$(PATH="$FAKEBIN:$GIT_DIR_BIN:/usr/bin:/bin" "$PY" -I "$AUDIT" "$REPO")
+OUT=$(PATH="$FAKEBIN" "$PY" -I "$AUDIT" "$REPO")
 plugin() { printf '%s' "$OUT" | jq -r --arg p "$1" ".languages[] | select(.plugin == \$p) | $2"; }
 deny() { printf '%s' "$OUT" | jq -r --arg r "$1" ".deny[] | select(.rule == \$r) | .files"; }
 
@@ -44,7 +45,7 @@ assert_eq 4 "$(deny 'Read(/**/*.meta)')" "Unity meta files proposed by suffix"
 assert_eq 0 "$(printf '%s' "$OUT" | jq '[.deny[] | select(.rule | test("lock"))] | length')" \
   "lockfiles are never proposed"
 
-assert_eq 1 "$(PATH="$GIT_DIR_BIN:/usr/bin:/bin" "$PY" -I "$AUDIT" "$WORK" >/dev/null 2>&1; echo $?)" \
+assert_eq 1 "$(PATH="$FAKEBIN" "$PY" -I "$AUDIT" "$WORK" >/dev/null 2>&1; echo $?)" \
   "a path outside a git repo fails loudly"
 
 exit $ASSERT_FAILED

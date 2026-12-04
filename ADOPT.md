@@ -106,7 +106,10 @@ is applied unapproved.
   Safety, Implementation Notes, Self-improvement loop. Read the existing
   file first; if its instructions contradict a starter section, list the
   contradictions and let the developer choose. The diff must show additions
-  only.
+  only. A `## Memory System` block from an earlier agent-starter version
+  counts as the Memory section: do not append the new one beside it. Offer to
+  replace that block with the template's shorter Memory section instead, as
+  its own approved change.
 - **`.claude/rules/starter-patterns.md`** → the apply-on-touch file (Tier 4).
 - **LSP plugins** → for each approved `languages` entry, run
   `claude plugin install <plugin>@claude-plugins-official --scope project`,
