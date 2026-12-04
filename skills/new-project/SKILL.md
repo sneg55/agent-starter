@@ -317,7 +317,26 @@ the ledger via `harness-ledger-stats.sh`, clusters recurring mistakes, and propo
 rule / threshold / ADR changes for your approval. See `templates/CLAUDE.md` →
 "Self-improvement loop".
 
-### 8. Initialize git and first commit
+### 8. Enable code intelligence (LSP)
+
+Map the stack to its official LSP plugin: TypeScript/JavaScript is
+`typescript-lsp` (server binary `typescript-language-server`, installed with
+`npm install -g typescript-language-server typescript`), Python is
+`pyright-lsp` (binary `pyright-langserver`). For other stacks pick the matching
+`*-lsp` plugin from the `claude-plugins-official` marketplace. From the project
+root:
+
+```bash
+claude plugin install <plugin>@claude-plugins-official --scope project
+command -v <binary> || echo "<binary> not on PATH"
+```
+
+`--scope project` records the plugin in the committed `.claude/settings.json`.
+The server binary is a separate install left to the developer: if `command -v`
+finds nothing, tell them which binary to install. With LSP, Claude follows
+definitions and references by symbol instead of grepping for names.
+
+### 9. Initialize git and first commit
 
 ```bash
 cd <project-name>
@@ -346,6 +365,7 @@ Confirm each item before reporting done:
 - [ ] Skills present in `~/.claude/skills/` (missing ones installed if selected; already-present ones left as-is)
 - [ ] `.harness/reflections/` created and `.harness/ledger.jsonl` added to `.gitignore`
 - [ ] `reflect` skill present at `~/.claude/skills/reflect`
+- [ ] LSP plugin for the stack enabled in `.claude/settings.json`, and a missing server binary reported to the developer
 - [ ] Initial git commit created
 
 ## Allowed Tools

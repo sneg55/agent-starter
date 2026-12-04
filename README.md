@@ -71,8 +71,8 @@ Install all skills globally with [npx skills](https://github.com/vercel-labs/ski
 
 | Skill | What it does |
 |-------|--------------|
-| `/new-project` | Interviews you, then scaffolds directory structure, `CLAUDE.md`, configs, hooks, skills, and the first commit. Mirrors `AGENT.md`. |
-| `/adopt-project` | Audits an existing codebase, proposes components grouped by invasiveness, applies only what you approve. Mirrors `ADOPT.md`. |
+| `/new-project` | Interviews you, then scaffolds directory structure, `CLAUDE.md`, configs, hooks, skills, the stack's LSP plugin, and the first commit. Mirrors `AGENT.md`. |
+| `/adopt-project` | Audits an existing codebase, proposes components grouped by invasiveness, applies only what you approve. The audit also finds which LSP plugins the languages call for and which generated paths to deny reads on. Mirrors `ADOPT.md`. |
 | `/commit` | One well-crafted commit: analyzes the diff, follows repo style, writes a "why not what" message. Includes the Git Safety Protocol. |
 | `/commit-push-pr` | Full git flow: branch, commit, push, and create/update a PR with summary and test plan. |
 | `/simplify` | Spawns 3 parallel agents (Code Reuse, Quality, Efficiency) to review your diff and fix issues. |
