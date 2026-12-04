@@ -16,6 +16,7 @@ duplicate):
 ./install.sh --with-comment-guard  # also wire check-new-comments
 ./install.sh --with-em-dash-guard  # also wire check-em-dash
 ./install.sh --with-dep-vuln-gate  # also wire the dep-vuln-update commit gate
+./install.sh --with-claude-md-nudge  # also wire suggest-claude-md-update on Stop
 ./install.sh --help                # every flag
 ```
 
@@ -258,6 +259,25 @@ The session-start message names the base branch it suggests, derived from
 default branch" when neither exists. It does not assume `origin/main`.
 
 Both are no-ops outside a git repository.
+
+### suggest-claude-md-update.sh
+**Event:** Stop (opt-in: `./install.sh --with-claude-md-nudge`)
+**What it does:** Turns a rough session into a proposed `CLAUDE.md` change while the context is still loaded.
+
+When the enforcement hooks have logged at least 3 ledger events in the current session, it
+blocks the Stop once with a reason that names the rules that fired and their counts. Claude
+then proposes lines for the nearest `CLAUDE.md` (the root for repo-wide rules, a
+subdirectory's own file for local conventions and that area's test commands) and waits for
+approval. It never writes them.
+
+It fires at most once per session (a marker under `$CLAUDE_SESSION_DIR`, default
+`~/.claude/session`), never while `stop_hook_active` is set, and only in a project with a
+`.harness/ledger.jsonl`. Raise or lower the floor with `HARNESS_NUDGE_MIN_EVENTS`.
+
+Unlike `worktree-exit-offer.sh`, this one does block the Stop, because the proposal needs
+the model and the session's context. That costs a turn, which is why it is opt-in and gated
+on friction. `/reflect` is the cross-session counterpart: it reads the same ledger over
+many sessions.
 
 ### check-new-comments.py (opt-in)
 **Event:** PreToolUse (Write, Edit, MultiEdit)

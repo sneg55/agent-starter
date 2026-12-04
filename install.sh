@@ -11,7 +11,7 @@ string is not already present.
 
 Usage: ./install.sh [--claude-dir DIR] [--with-read-guard]
                     [--with-comment-guard] [--with-em-dash-guard]
-                    [--with-dep-vuln-gate]
+                    [--with-dep-vuln-gate] [--with-claude-md-nudge]
 
   --claude-dir DIR       target Claude config dir (default: ~/.claude)
   --with-read-guard      also wire track-reads + require-read-before-edit.
@@ -26,6 +26,10 @@ Usage: ./install.sh [--claude-dir DIR] [--with-read-guard]
   --with-dep-vuln-gate   also wire the dep-vuln-update scan on git commit and
                          PR/MR creation. Never blocks. Off by default: it needs
                          osv-scanner on PATH and queries the OSV.dev API.
+  --with-claude-md-nudge also wire suggest-claude-md-update on Stop: once per
+                         session, after the guardrails fire 3+ times, Claude
+                         proposes CLAUDE.md lines for approval. Off by default:
+                         it adds a turn to the sessions it fires in.
 EOF
 }
 
@@ -34,6 +38,7 @@ READ_GUARD=0
 COMMENT_GUARD=0
 EM_DASH_GUARD=0
 DEP_VULN_GATE=0
+CLAUDE_MD_NUDGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --claude-dir) CLAUDE_DIR="${2:?--claude-dir needs a path}"; shift 2 ;;
@@ -41,6 +46,7 @@ while [ $# -gt 0 ]; do
     --with-comment-guard) COMMENT_GUARD=1; shift ;;
     --with-em-dash-guard) EM_DASH_GUARD=1; shift ;;
     --with-dep-vuln-gate) DEP_VULN_GATE=1; shift ;;
+    --with-claude-md-nudge) CLAUDE_MD_NUDGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -86,7 +92,7 @@ fi
 TMP=$(mktemp)
 jq --arg h "$H" --arg pyh "$H_INSIDE_DOUBLE_QUOTES" --argjson guard "$READ_GUARD" \
    --argjson comments "$COMMENT_GUARD" --argjson emdash "$EM_DASH_GUARD" \
-   --argjson depvuln "$DEP_VULN_GATE" '
+   --argjson depvuln "$DEP_VULN_GATE" --argjson nudge "$CLAUDE_MD_NUDGE" '
   def entry($matcher; $cmd; $t; $msg):
     {matcher: $matcher, hooks: [{type: "command", command: $cmd, timeout: $t, statusMessage: $msg}]};
   def has_cmd($event; $cmd):
@@ -118,6 +124,9 @@ jq --arg h "$H" --arg pyh "$H_INSIDE_DOUBLE_QUOTES" --argjson guard "$READ_GUARD
   | (if $depvuln == 1 then
        add("PreToolUse"; entry("Bash"; "python3 \"" + $pyh + "/dep-vuln-scan.py\" --hook"; 90; "Checking dependencies for known vulns..."))
      else . end)
+  | (if $nudge == 1 then
+       add("Stop"; {hooks: [{type: "command", command: ($h + "/suggest-claude-md-update.sh"), timeout: 10}]})
+     else . end)
 ' "$SETTINGS" > "$TMP"
 mv "$TMP" "$SETTINGS"
 
@@ -130,6 +139,9 @@ if [ "$COMMENT_GUARD" -eq 1 ]; then
 fi
 if [ "$EM_DASH_GUARD" -eq 1 ]; then
   echo "Em-dash guard wired (check-em-dash)"
+fi
+if [ "$CLAUDE_MD_NUDGE" -eq 1 ]; then
+  echo "CLAUDE.md nudge wired (suggest-claude-md-update)"
 fi
 if [ "$DEP_VULN_GATE" -eq 1 ]; then
   echo "Dep-vuln gate wired (dep-vuln-scan)"

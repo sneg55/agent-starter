@@ -52,7 +52,8 @@ Build a gap report before proposing anything.
 - `package.json` + `tsconfig.json` → TypeScript/JavaScript
 - `pyproject.toml` / `setup.py` / `requirements.txt` → Python
 - Both → monorepo: audit each half separately
-- Neither → other stack; only Tier 1 and CLAUDE.md apply
+- Neither → other stack; only Tier 1, CLAUDE.md, LSP plugins, and
+  generated-file exclusions apply
 
 **Inventory** (present as a table: component | what exists | starter offering | conflicts):
 
@@ -78,6 +79,12 @@ Build a gap report before proposing anything.
 - **File-size health:** run `bash <repo-path>/hooks/check-codebase-health.sh`
   from the project root, or
   `find src -name '*.ts' -o -name '*.py' | xargs wc -l | sort -rn | head -20`
+- **Code intelligence and generated files:** run
+  `python3 -I <repo-path>/skills/adopt-project/scripts/harness_audit.py .`.
+  `languages` lists each language with enough tracked files to earn an LSP
+  plugin, the server binary it needs, and whether that binary is on PATH.
+  `deny` lists build output, minified bundles, source maps, and other
+  generated files, with counts. Lockfiles are never listed.
 - **Patterns already present:** central error registry? env boundary? Result
   types? (grep for scattered `process.env` / `os.environ`, raw
   `throw new Error` / `raise Exception`)
@@ -107,12 +114,29 @@ is applied unapproved.
 
 - **No CLAUDE.md** → copy `<repo-path>/templates/CLAUDE.md`, fill in project
   name and description.
-- **CLAUDE.md exists** → append only the sections it lacks: Memory System,
-  Git Safety, Implementation Notes, Self-improvement loop. Read the existing
+- **CLAUDE.md exists** → append only the sections it lacks: Memory, Git
+  Safety, Implementation Notes, Self-improvement loop. Read the existing
   file first; if its instructions contradict a starter section, list the
   contradictions and let the developer choose. The diff must show additions
-  only.
+  only. A `## Memory System` block from an earlier agent-starter version
+  counts as the Memory section: do not append the new one beside it. Offer to
+  replace that block with the template's shorter Memory section instead, as
+  its own approved change.
 - **`.claude/rules/starter-patterns.md`** → the apply-on-touch file (Tier 4).
+- **LSP plugins** → for each approved `languages` entry, run
+  `claude plugin install <plugin>@claude-plugins-official --scope project`,
+  which enables it in the committed `.claude/settings.json`. The server binary
+  is a separate install: list every entry with `binary_on_path: false` and its
+  binary for the developer, and do not install it yourself. The plugin does
+  nothing until that binary is on the PATH of the shell that starts `claude`,
+  and each teammate runs the same install command once per clone.
+- **Generated-file exclusions** → propose each `deny` entry as a
+  `permissions.deny` rule in `.claude/settings.json`, approved one by one. Skip
+  any path the team edits or reviews by hand. Merge without dropping existing
+  rules: `jq --argjson r '<approved rules>' '.permissions.deny = ((.permissions.deny // []) + $r | unique)'`.
+  A leading `/` anchors the rule at the project root. Read rules also keep
+  Grep, Glob, and the Bash file commands Claude Code recognizes out of those
+  paths, best effort.
 
 ### Tier 3 - Merge-required (developer approval per file)
 
@@ -209,6 +233,8 @@ Confirm each item before reporting done:
 - [ ] All changes on the adoption branch; default branch untouched
 - [ ] Gap report presented; every applied item was explicitly approved
 - [ ] Existing CLAUDE.md content preserved (diff shows additions only)
+- [ ] Existing `.claude/settings.json` keys and deny rules preserved, if LSP
+      plugins or exclusions were adopted
 - [ ] Project tests + lint pass (or were already red and are unchanged)
 - [ ] No test deleted or rewritten on the adoption branch
 - [ ] `.harness/ledger.jsonl` gitignored, if the loop was adopted

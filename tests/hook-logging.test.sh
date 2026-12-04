@@ -41,4 +41,24 @@ echo "$payload" | CLAUDE_SKIP_READ_CHECK=0 CLAUDE_SESSION_DIR="$tmp/session" \
 assert_eq 0 "$rc" "read-before-edit allows the file once track-reads logged it"
 rm -rf "$tmp"
 
+tmp=$(mktemp -d)
+mkdir -p "$tmp/.git" "$tmp/src"
+printf 'try {\n  doThing();\n} catch (e) {}\n' > "$tmp/src/bad.ts"
+jq -nc --arg f "$tmp/src/bad.ts" \
+  '{session_id:"sess-shell",hook_event_name:"PostToolUse",tool_name:"Edit",tool_input:{file_path:$f}}' \
+  | env -u CLAUDE_SESSION_ID bash "$ROOT/hooks/check-silent-errors.sh" 2>/dev/null
+assert_eq sess-shell "$(jq -r '.session' "$tmp/.harness/ledger.jsonl" | head -1)" \
+  "a shell hook records the payload's session_id in the ledger"
+rm -rf "$tmp"
+
+tmp=$(mktemp -d)
+mkdir -p "$tmp/.git"
+printf 'a \xe2\x80\x94 b\n' > "$tmp/note.md"
+jq -nc --arg f "$tmp/note.md" \
+  '{session_id:"sess-py",hook_event_name:"PostToolUse",tool_name:"Write",tool_input:{file_path:$f}}' \
+  | env -u CLAUDE_SESSION_ID -u CLAUDE_PROJECT_DIR python3 "$ROOT/hooks/check-em-dash.py" >/dev/null 2>&1
+assert_eq sess-py "$(jq -r '.session' "$tmp/.harness/ledger.jsonl" 2>/dev/null | head -1)" \
+  "a python hook records the payload's session_id in the ledger"
+rm -rf "$tmp"
+
 exit $ASSERT_FAILED

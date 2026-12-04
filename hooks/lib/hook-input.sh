@@ -52,6 +52,10 @@ hook_input_init() {
       "$(basename "$0")" "${#HOOK_RAW}" >&2
     exit 1
   fi
+  if [ -z "${CLAUDE_SESSION_ID:-}" ]; then
+    CLAUDE_SESSION_ID=$(printf '%s' "$HOOK_RAW" | jq -r '.session_id // empty' 2>/dev/null)
+    export CLAUDE_SESSION_ID
+  fi
   return 0
 }
 

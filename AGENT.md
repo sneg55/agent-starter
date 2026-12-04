@@ -225,7 +225,9 @@ Optional: add `--with-read-guard` to also wire `track-reads.sh` +
 versions enforce read-before-edit natively, so only install it for older
 versions. `--with-comment-guard` blocks edits that add comments or docstrings,
 and `--with-em-dash-guard` blocks em dashes in prose files; both are house
-style, so offer them rather than assuming them.
+style, so offer them rather than assuming them. `--with-claude-md-nudge` has
+Claude propose `CLAUDE.md` lines once per session after repeated guardrail
+hits; it costs an extra turn when it fires, so offer it too.
 
 Reference: `hooks/README.md` for full hook documentation and manual-install snippets.
 
@@ -262,7 +264,26 @@ the ledger via `harness-ledger-stats.sh`, clusters recurring mistakes, and propo
 rule / threshold / ADR changes for your approval. See `templates/CLAUDE.md` →
 "Self-improvement loop".
 
-### 9. Initialize git and first commit
+### 9. Enable code intelligence (LSP)
+
+Map the stack to its official LSP plugin: TypeScript/JavaScript is
+`typescript-lsp` (server binary `typescript-language-server`, installed with
+`npm install -g typescript-language-server typescript`), Python is
+`pyright-lsp` (binary `pyright-langserver`). For other stacks pick the matching
+`*-lsp` plugin from the `claude-plugins-official` marketplace. From the project
+root:
+
+```bash
+claude plugin install <plugin>@claude-plugins-official --scope project
+command -v <binary> || echo "<binary> not on PATH"
+```
+
+`--scope project` records the plugin in the committed `.claude/settings.json`.
+The server binary is a separate install left to the developer: if `command -v`
+finds nothing, tell them which binary to install. With LSP, Claude follows
+definitions and references by symbol instead of grepping for names.
+
+### 10. Initialize git and first commit
 
 ```bash
 cd <project-name>
@@ -290,4 +311,5 @@ Confirm each item before reporting done:
 - [ ] Skills installed to `~/.claude/skills/` (if selected)
 - [ ] `.harness/reflections/` created and `.harness/ledger.jsonl` added to `.gitignore`
 - [ ] `reflect` skill installed to `~/.claude/skills/reflect`
+- [ ] LSP plugin for the stack enabled in `.claude/settings.json`, and a missing server binary reported to the developer
 - [ ] Initial git commit created

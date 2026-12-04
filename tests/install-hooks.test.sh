@@ -27,6 +27,8 @@ assert_eq 0 "$style" "style guards not wired by default"
 depvuln=$(jq '[.. | strings | select(test("dep-vuln-scan"))] | length' "$tmp/.claude/settings.json")
 assert_eq 0 "$depvuln" "dep-vuln gate not wired by default"
 assert_eq 1 "$([ -e "$tmp/.claude/hooks/dep-vuln-scan.py" ]; echo $?)" "dep-vuln scanner not copied by default"
+nudge=$(jq '[.. | strings | select(test("suggest-claude-md-update"))] | length' "$tmp/.claude/settings.json")
+assert_eq 0 "$nudge" "CLAUDE.md nudge not wired by default"
 ver=$(cat "$tmp/.claude/hooks/.agent-starter-version" 2>/dev/null)
 assert_eq "$(cat "$ROOT/VERSION")" "$ver" "version stamped"
 
@@ -89,6 +91,14 @@ bash "$INSTALL" --claude-dir "$tmp/.claude" --with-dep-vuln-gate >/dev/null
 gate=$(jq '[.hooks.PreToolUse[].hooks[].command | select(test("dep-vuln-scan.py\" --hook$"))] | length' "$tmp/.claude/settings.json")
 assert_eq 1 "$gate" "dep-vuln gate wired once with flag, idempotent on re-run"
 assert_eq 0 "$([ -x "$tmp/.claude/hooks/dep-vuln-scan.py" ]; echo $?)" "dep-vuln scanner copied executable with flag"
+rm -rf "$tmp"
+
+tmp=$(mktemp -d)
+bash "$INSTALL" --claude-dir "$tmp/.claude" --with-claude-md-nudge >/dev/null
+bash "$INSTALL" --claude-dir "$tmp/.claude" --with-claude-md-nudge >/dev/null
+nudge=$(jq '[.hooks.Stop[].hooks[].command | select(test("suggest-claude-md-update.sh$"))] | length' "$tmp/.claude/settings.json")
+assert_eq 1 "$nudge" "CLAUDE.md nudge wired once in Stop with flag, idempotent on re-run"
+assert_eq 0 "$([ -x "$tmp/.claude/hooks/suggest-claude-md-update.sh" ]; echo $?)" "nudge hook copied executable"
 rm -rf "$tmp"
 
 # Case 5: refuses to touch invalid settings.json

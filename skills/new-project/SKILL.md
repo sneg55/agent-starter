@@ -14,7 +14,7 @@ allowed-tools:
 
 <!-- Mirrors AGENT.md in the agent-starter repo. If guides change, update this skill to match. -->
 
-Use when starting a new project from scratch. Scaffolds a complete AI-friendly project following the agent-starter patterns: feature-based directory structure, CLAUDE.md with memory taxonomy, config files, optional hooks and skills, first commit.
+Use when starting a new project from scratch. Scaffolds a complete AI-friendly project following the agent-starter patterns: feature-based directory structure, a lean CLAUDE.md, config files, optional hooks and skills, first commit.
 
 For existing projects, use `/adopt-project` instead.
 
@@ -97,7 +97,7 @@ Design principle: organize by feature, not by technical layer. Each feature gets
 ### 2. Generate CLAUDE.md
 
 Copy the canonical template - do **not** inline or hand-write it, so it never
-drifts from `templates/CLAUDE.md` (which carries the Memory System, Git Safety,
+drifts from `templates/CLAUDE.md` (which carries the Memory, Git Safety,
 Implementation Notes, and Self-improvement loop sections):
 
 ```bash
@@ -273,7 +273,7 @@ Hook behavior (wired by default):
 
 Requires `jq` and `python3`.
 
-Optional: `--with-read-guard` also wires `track-reads.sh` + `require-read-before-edit.sh`. Recent Claude Code versions enforce read-before-edit natively, so only add it for older versions. `--with-comment-guard` blocks edits that add comments or docstrings; `--with-em-dash-guard` blocks em dashes in `.md`/`.mdx`/`.markdown`. Both are house style rather than correctness rules, so ask before wiring them.
+Optional: `--with-read-guard` also wires `track-reads.sh` + `require-read-before-edit.sh`. Recent Claude Code versions enforce read-before-edit natively, so only add it for older versions. `--with-comment-guard` blocks edits that add comments or docstrings; `--with-em-dash-guard` blocks em dashes in `.md`/`.mdx`/`.markdown`. Both are house style rather than correctness rules, so ask before wiring them. `--with-claude-md-nudge` has Claude propose `CLAUDE.md` lines once per session after repeated guardrail hits; it costs an extra turn when it fires, so offer it too.
 
 ### 6. Install skills (if selected and not already installed)
 
@@ -317,7 +317,26 @@ the ledger via `harness-ledger-stats.sh`, clusters recurring mistakes, and propo
 rule / threshold / ADR changes for your approval. See `templates/CLAUDE.md` →
 "Self-improvement loop".
 
-### 8. Initialize git and first commit
+### 8. Enable code intelligence (LSP)
+
+Map the stack to its official LSP plugin: TypeScript/JavaScript is
+`typescript-lsp` (server binary `typescript-language-server`, installed with
+`npm install -g typescript-language-server typescript`), Python is
+`pyright-lsp` (binary `pyright-langserver`). For other stacks pick the matching
+`*-lsp` plugin from the `claude-plugins-official` marketplace. From the project
+root:
+
+```bash
+claude plugin install <plugin>@claude-plugins-official --scope project
+command -v <binary> || echo "<binary> not on PATH"
+```
+
+`--scope project` records the plugin in the committed `.claude/settings.json`.
+The server binary is a separate install left to the developer: if `command -v`
+finds nothing, tell them which binary to install. With LSP, Claude follows
+definitions and references by symbol instead of grepping for names.
+
+### 9. Initialize git and first commit
 
 ```bash
 cd <project-name>
@@ -346,6 +365,7 @@ Confirm each item before reporting done:
 - [ ] Skills present in `~/.claude/skills/` (missing ones installed if selected; already-present ones left as-is)
 - [ ] `.harness/reflections/` created and `.harness/ledger.jsonl` added to `.gitignore`
 - [ ] `reflect` skill present at `~/.claude/skills/reflect`
+- [ ] LSP plugin for the stack enabled in `.claude/settings.json`, and a missing server binary reported to the developer
 - [ ] Initial git commit created
 
 ## Allowed Tools

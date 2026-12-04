@@ -71,8 +71,8 @@ Install all skills globally with [npx skills](https://github.com/vercel-labs/ski
 
 | Skill | What it does |
 |-------|--------------|
-| `/new-project` | Interviews you, then scaffolds directory structure, `CLAUDE.md`, configs, hooks, skills, and the first commit. Mirrors `AGENT.md`. |
-| `/adopt-project` | Audits an existing codebase, proposes components grouped by invasiveness, applies only what you approve. Mirrors `ADOPT.md`. |
+| `/new-project` | Interviews you, then scaffolds directory structure, `CLAUDE.md`, configs, hooks, skills, the stack's LSP plugin, and the first commit. Mirrors `AGENT.md`. |
+| `/adopt-project` | Audits an existing codebase, proposes components grouped by invasiveness, applies only what you approve. The audit also finds which LSP plugins the languages call for and which generated paths to deny reads on. Mirrors `ADOPT.md`. |
 | `/commit` | One well-crafted commit: analyzes the diff, follows repo style, writes a "why not what" message. Includes the Git Safety Protocol. |
 | `/commit-push-pr` | Full git flow: branch, commit, push, and create/update a PR with summary and test plan. |
 | `/simplify` | Spawns 3 parallel agents (Code Reuse, Quality, Efficiency) to review your diff and fix issues. |
@@ -84,7 +84,7 @@ Install all skills globally with [npx skills](https://github.com/vercel-labs/ski
 
 ### Hooks
 
-Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defaults; `install.sh` wires them into `~/.claude`, and five more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
+Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defaults; `install.sh` wires them into `~/.claude`, and six more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
 
 | Hook | Fires on | What it does |
 |------|----------|--------------|
@@ -100,6 +100,7 @@ Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defau
 | `track-reads.sh` + `require-read-before-edit.sh` | Read / Write+Edit | Opt-in (`--with-read-guard`): blocks edits to files not read this session. |
 | `check-new-comments.py` | Write/Edit/MultiEdit | Opt-in (`--with-comment-guard`): blocks edits that add comments or docstrings. Toolchain directives pass. |
 | `check-em-dash.py` | Write/Edit | Opt-in (`--with-em-dash-guard`): blocks em dashes in `.md` / `.mdx` / `.markdown`. |
+| `suggest-claude-md-update.sh` | Stop | Opt-in (`--with-claude-md-nudge`): once per session, after 3+ guardrail events, has Claude propose `CLAUDE.md` lines for your approval. |
 | `dep-vuln-scan.py` | Bash | Opt-in (`--with-dep-vuln-gate`): on `git commit` and PR/MR creation, reports known advisories in tracked lockfiles. Never blocks. Needs osv-scanner. |
 | `lib/log-event.sh` | called by hooks | Appends one JSON event to `.harness/ledger.jsonl` (the loop's signal capture). |
 | `harness-ledger-stats.sh` | on demand | Computes the `recurring_events` metric over the ledger, merged across worktrees. |
@@ -119,7 +120,7 @@ Drop-in configs in [`templates/`](templates/). Copy the ones you need.
 
 **Context & scaffolding:**
 - `truncate-for-context.ts` / `truncate_for_context.py`: head+tail truncator for tool output so `cat large.log` and `npm test` don't blow the context window.
-- `CLAUDE.md`: project-instructions template with the full 4-type [memory taxonomy](#memory-taxonomy), file format, and git safety rules. Also carries the working rules that hooks cannot enforce: verify a problem before reporting it, how to pick a subagent's model, one worker per worktree, freeze a shared contract before parallel dispatch, never commit internal documents to a public repo, and what to do when a classifier blocks a tool call. An optional response-style section (lead with the ask, no time estimates, no made-up numbers, no uninvited docs) sits at the end for deleting if it is not your taste.
+- `CLAUDE.md`: lean project-instructions template. It leaves memory to Claude Code's built-in auto memory (see [Memory](#memory)) and carries the git safety rules. Also carries the working rules that hooks cannot enforce: verify a problem before reporting it, how to pick a subagent's model, one worker per worktree, freeze a shared contract before parallel dispatch, never commit internal documents to a public repo, and what to do when a classifier blocks a tool call. An optional response-style section (lead with the ask, no time estimates, no made-up numbers, no uninvited docs) sits at the end for deleting if it is not your taste.
 - `NEW_PROJECT_PROMPT.md`: copy-paste prompt to scaffold a project from scratch. Fill in the `{{placeholders}}`.
 
 ### Guides
@@ -128,7 +129,7 @@ Engineering patterns in [`guides/`](guides/).
 
 | Guide | What it covers |
 |-------|----------------|
-| `large-codebase-best-practices.md` | Directory structure, file-size targets, naming, error handling, `CLAUDE.md` hierarchy. _Derived from Anthropic's Claude Code source._ |
+| `large-codebase-best-practices.md` | Directory structure, file-size targets, naming, error handling, `CLAUDE.md` hierarchy (what loads at launch vs on demand). _Derived from Anthropic's Claude Code source._ Section 16 adds navigation setup from Anthropic's large-codebase article: LSP, deny rules, a codebase map, review cadence. |
 | `lint-rules-for-ai.md` | Tiered Biome + ESLint (and ruff + pyright) rules that block the mistakes LLMs make: dropped `await`s, `any` escape hatches, hallucinated imports, half-finished functions. |
 | `hooks-reference.md` | The Claude Code hook system: 4 hook types, all 27 events, exit-code behavior, config format, 10 worked examples. |
 | `tool-authoring-pattern.md` | The `BashTool/`-style directory-per-tool layout extracted from Claude Code's source. |
@@ -159,22 +160,14 @@ The loop has four parts. The first three reuse the existing memory + hooks syste
 
 The principle: **signal is private (gitignored ledger), wisdom is shared (committed reflections and the rules they produce).** New projects scaffolded via `AGENT.md` / `/new-project` are born with the loop wired in.
 
-## Memory Taxonomy
+## Memory
 
-The `CLAUDE.md` template uses a 4-type memory system:
+Memory is Claude Code's built-in auto memory, which types each note as **user**, **feedback**, **project**, or **reference**. The template does not restate its rules, since a second copy in every project's `CLAUDE.md` costs context in each session and drifts from the real behavior. agent-starter adds two skills on top:
 
-| Type | Scope | What belongs |
-|------|-------|--------------|
-| **user** | Who they are | Role, goals, preferences, knowledge level |
-| **feedback** | How to work | Corrections AND confirmations, both what to avoid and keep doing |
-| **project** | What's happening | Ongoing work, deadlines, incidents, decisions |
-| **reference** | Where to look | Pointers to external systems (Linear, Grafana, Slack, etc.) |
+- `/remember` promotes memories into `CLAUDE.md` or `CLAUDE.local.md` and flags duplicates, stale entries, and conflicts.
+- `/dream` merges, prunes, and re-indexes the memory directory, and documents the file format for setups with auto memory off.
 
-Key principles:
-- Never save what's derivable from code/git
-- Convert relative dates to absolute
-- Structure feedback with Why + How to apply
-- Verify memories against current state before acting on them
+The template keeps one memory rule: a memory naming a file, function, or flag is a claim about the past, so verify it before recommending it.
 
 ## About
 
