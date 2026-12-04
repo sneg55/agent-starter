@@ -42,11 +42,18 @@ def in_project_scratch(file_path):
         return True
 
 
+def export_session_id(payload):
+    session_id = payload.get("session_id") if isinstance(payload, dict) else None
+    if session_id and not os.environ.get("CLAUDE_SESSION_ID"):
+        os.environ["CLAUDE_SESSION_ID"] = str(session_id)
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         return 0
+    export_session_id(payload)
 
     file_path = (payload.get("tool_input", {}) or {}).get("file_path", "")
     if not file_path.lower().endswith(PROSE_EXTENSIONS):

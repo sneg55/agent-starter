@@ -203,11 +203,18 @@ def find_comments(lines, prefixes, has_blocks, is_python):
     return hits
 
 
+def export_session_id(payload):
+    session_id = payload.get("session_id") if isinstance(payload, dict) else None
+    if session_id and not os.environ.get("CLAUDE_SESSION_ID"):
+        os.environ["CLAUDE_SESSION_ID"] = str(session_id)
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         return 0
+    export_session_id(payload)
     tool_input = payload.get("tool_input", {}) or {}
     file_path = tool_input.get("file_path", "")
     if not file_path or is_exempt(file_path):
