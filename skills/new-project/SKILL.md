@@ -14,7 +14,7 @@ allowed-tools:
 
 <!-- Mirrors AGENT.md in the agent-starter repo. If guides change, update this skill to match. -->
 
-Use when starting a new project from scratch. Scaffolds a complete AI-friendly project following the agent-starter patterns: feature-based directory structure, CLAUDE.md with memory taxonomy, config files, optional hooks and skills, first commit.
+Use when starting a new project from scratch. Scaffolds a complete AI-friendly project following the agent-starter patterns: feature-based directory structure, a lean CLAUDE.md, config files, optional hooks and skills, first commit.
 
 For existing projects, use `/adopt-project` instead.
 
@@ -97,7 +97,7 @@ Design principle: organize by feature, not by technical layer. Each feature gets
 ### 2. Generate CLAUDE.md
 
 Copy the canonical template - do **not** inline or hand-write it, so it never
-drifts from `templates/CLAUDE.md` (which carries the Memory System, Git Safety,
+drifts from `templates/CLAUDE.md` (which carries the Memory, Git Safety,
 Implementation Notes, and Self-improvement loop sections):
 
 ```bash

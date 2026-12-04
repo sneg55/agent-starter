@@ -113,11 +113,11 @@ wisdom is shared.
 
 ## CLAUDE.md for a team
 
-Follow ADOPT.md's append-only rule, with one change: **skip the Memory System
-section.** agent-starter's memory system is built around a single dev's
-`~/.claude` memory dir; that state never travels with a team repo, so
-documenting it in a shared `CLAUDE.md` misleads the team. Append only **Git
-Safety**, **Implementation Notes**, and **Self-improvement loop**. Add a short
+Follow ADOPT.md's append-only rule, with one change: **skip the Memory
+section.** Auto memory lives in each dev's own `~/.claude` memory dir; that
+state never travels with a team repo, so describing it in a shared `CLAUDE.md`
+misleads the team. Append only **Git Safety**, **Implementation Notes**, and
+**Self-improvement loop**. Add a short
 **Agent tooling** pointer to your onboarding doc (below).
 
 ## Lint when you can't run it
@@ -189,7 +189,7 @@ PR/MR, and let the team approve the conventions before they land.
       `settings.local.json` private (checked with `git check-ignore`)
 - [ ] Ledger ignored in **every** tree (`**/.harness/ledger.jsonl`), reflections
       still trackable
-- [ ] Memory System section **not** added to a shared `CLAUDE.md`
+- [ ] Memory section **not** added to a shared `CLAUDE.md`
 - [ ] New lint rules are `warn` (with a ratchet note) if the linter couldn't be
       run during adoption
 - [ ] Plugin defaults committed (`extraKnownMarketplaces` + `enabledPlugins`) and

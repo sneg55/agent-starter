@@ -119,7 +119,7 @@ Drop-in configs in [`templates/`](templates/). Copy the ones you need.
 
 **Context & scaffolding:**
 - `truncate-for-context.ts` / `truncate_for_context.py`: head+tail truncator for tool output so `cat large.log` and `npm test` don't blow the context window.
-- `CLAUDE.md`: project-instructions template with the full 4-type [memory taxonomy](#memory-taxonomy), file format, and git safety rules. Also carries the working rules that hooks cannot enforce: verify a problem before reporting it, how to pick a subagent's model, one worker per worktree, freeze a shared contract before parallel dispatch, never commit internal documents to a public repo, and what to do when a classifier blocks a tool call. An optional response-style section (lead with the ask, no time estimates, no made-up numbers, no uninvited docs) sits at the end for deleting if it is not your taste.
+- `CLAUDE.md`: lean project-instructions template. It leaves memory to Claude Code's built-in auto memory (see [Memory](#memory)) and carries the git safety rules. Also carries the working rules that hooks cannot enforce: verify a problem before reporting it, how to pick a subagent's model, one worker per worktree, freeze a shared contract before parallel dispatch, never commit internal documents to a public repo, and what to do when a classifier blocks a tool call. An optional response-style section (lead with the ask, no time estimates, no made-up numbers, no uninvited docs) sits at the end for deleting if it is not your taste.
 - `NEW_PROJECT_PROMPT.md`: copy-paste prompt to scaffold a project from scratch. Fill in the `{{placeholders}}`.
 
 ### Guides
@@ -159,22 +159,14 @@ The loop has four parts. The first three reuse the existing memory + hooks syste
 
 The principle: **signal is private (gitignored ledger), wisdom is shared (committed reflections and the rules they produce).** New projects scaffolded via `AGENT.md` / `/new-project` are born with the loop wired in.
 
-## Memory Taxonomy
+## Memory
 
-The `CLAUDE.md` template uses a 4-type memory system:
+Memory is Claude Code's built-in auto memory, which types each note as **user**, **feedback**, **project**, or **reference**. The template does not restate its rules, since a second copy in every project's `CLAUDE.md` costs context in each session and drifts from the real behavior. agent-starter adds two skills on top:
 
-| Type | Scope | What belongs |
-|------|-------|--------------|
-| **user** | Who they are | Role, goals, preferences, knowledge level |
-| **feedback** | How to work | Corrections AND confirmations, both what to avoid and keep doing |
-| **project** | What's happening | Ongoing work, deadlines, incidents, decisions |
-| **reference** | Where to look | Pointers to external systems (Linear, Grafana, Slack, etc.) |
+- `/remember` promotes memories into `CLAUDE.md` or `CLAUDE.local.md` and flags duplicates, stale entries, and conflicts.
+- `/dream` merges, prunes, and re-indexes the memory directory, and documents the file format for setups with auto memory off.
 
-Key principles:
-- Never save what's derivable from code/git
-- Convert relative dates to absolute
-- Structure feedback with Why + How to apply
-- Verify memories against current state before acting on them
+The template keeps one memory rule: a memory naming a file, function, or flag is a claim about the past, so verify it before recommending it.
 
 ## About
 

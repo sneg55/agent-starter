@@ -95,8 +95,8 @@ is applied unapproved.
 
 - **No CLAUDE.md** → copy `templates/CLAUDE.md`, fill in project name and
   description.
-- **CLAUDE.md exists** → append only the sections it lacks: Memory System,
-  Git Safety, Implementation Notes, Self-improvement loop. Read the existing
+- **CLAUDE.md exists** → append only the sections it lacks: Memory, Git
+  Safety, Implementation Notes, Self-improvement loop. Read the existing
   file first; if its instructions contradict a starter section, list the
   contradictions and let the developer choose. The diff must show additions
   only.
