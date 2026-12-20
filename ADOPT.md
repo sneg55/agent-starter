@@ -55,10 +55,11 @@ Build a gap report before proposing anything.
 - **Hooks:** `.claude/settings.json` hook entries; agent-starter hooks already
   installed system-wide (`~/.claude/hooks/.agent-starter-version` - record the
   stamped version to compare against the repo `VERSION`)
-- **Skills:** which starter skills are already present system-wide - check
-  `~/.claude/skills/{commit,commit-push-pr,simplify,remember,dream,new-project,adopt-project,reflect,test-audit}`.
-  Hooks and skills are **user-global**, so anything already installed already
-  covers this project - don't re-propose it.
+- **Skills and agents:** which starter skills are already present system-wide - check
+  `~/.claude/skills/{commit,commit-push-pr,dep-vuln-update,remember,dream,new-project,adopt-project,reflect,test-audit,product-critic,subagent-dispatch}`
+  and agents at `~/.claude/agents/{code-reviewer,test-auditor}.md`.
+  Hooks, skills and agents are **user-global**, so anything already installed
+  already covers this project - don't re-propose it.
 - **Tests:** `package.json` `scripts.test`, pytest/tox config, Makefile targets
   - Also record the test file count, the test projects (unit, integration,
     e2e), and the number of test-only exports from
@@ -91,9 +92,11 @@ is applied unapproved.
   (idempotent). Otherwise run it now: it installs to `~/.claude/hooks/` and
   merges the settings.json wiring with jq. Note for the developer: hooks are
   **user-global** - they will also fire in their other projects.
-- **Skills:** copy only the ones the audit found **missing** from
-  `<repo-path>/skills/` to `~/.claude/skills/` (see AGENT.md step 7 for the list
-  and the skip-if-present loop); leave already-present skills as-is.
+- **Skills and agents:** copy only the ones the audit found **missing** from
+  `<repo-path>/skills/` to `~/.claude/skills/` and from `<repo-path>/agents/`
+  to `~/.claude/agents/` (see AGENT.md step 7 for the list and the
+  skip-if-present loops); leave already-present ones as-is. For code cleanup,
+  point the developer at Claude Code's built-in `/simplify`.
 - **Self-improvement ledger:**
   `mkdir -p .harness/reflections && echo '.harness/ledger.jsonl' >> .gitignore`
   - the hooks log to it automatically; `/reflect` reads it.
@@ -110,6 +113,14 @@ is applied unapproved.
   counts as the Memory section: do not append the new one beside it. Offer to
   replace that block with the template's shorter Memory section instead, as
   its own approved change.
+- **AGENTS.md exists, no CLAUDE.md** → propose a `CLAUDE.md` that starts with a
+  line containing only `@AGENTS.md`, followed by the starter template content.
+  Claude reads `AGENTS.md` on its own only when no `CLAUDE.md` exists, so the
+  import keeps it loaded once `CLAUDE.md` is added. If both files exist and
+  `CLAUDE.md` does not import `AGENTS.md`, offer to add that line.
+- **`.worktreeinclude`** → at the repo root, listing `CLAUDE.local.md` so
+  every worktree Claude Code creates gets the developer's local instructions
+  (same syntax as `.gitignore`). Append to an existing file; never replace it.
 - **`.claude/rules/starter-patterns.md`** → the apply-on-touch file (Tier 4).
 - **LSP plugins** → for each approved `languages` entry, run
   `claude plugin install <plugin>@claude-plugins-official --scope project`,
@@ -172,9 +183,17 @@ not dead code to delete.
 
 ### Tier 4 - Gradual-only (never a bulk refactor)
 
-Write `.claude/rules/starter-patterns.md` with apply-on-touch guidance:
+Write `.claude/rules/starter-patterns.md` with apply-on-touch guidance. The
+`paths:` frontmatter scopes it to source files, so it loads when Claude touches
+one instead of at every session start; narrow the globs to the project's
+languages:
 
 ```markdown
+---
+paths:
+  - "**/*.{ts,tsx,js,jsx,mjs,cjs,py}"
+---
+
 # Starter patterns - apply on touch
 
 Apply these when already editing the relevant code. Never as a bulk refactor.
@@ -226,6 +245,11 @@ Confirm each item before reporting done:
 - [ ] Project tests + lint pass (or were already red and are unchanged)
 - [ ] No test deleted or rewritten on the adoption branch
 - [ ] `.harness/ledger.jsonl` gitignored, if the loop was adopted
+- [ ] `.worktreeinclude` lists `CLAUDE.local.md`, if it was adopted
+- [ ] `/context all` in a fresh session lists `CLAUDE.md` (and any rules)
+      under **Memory files**
+- [ ] `/doctor prompt-audit` reports no new stale or contradictory
+      instruction files
 - [ ] Contradictions surfaced and the developer's choices recorded
       (in CLAUDE.md or the implementation notes)
 

@@ -1,14 +1,8 @@
 ---
 name: adopt-project
 description: Apply agent-starter patterns to an EXISTING project - audits the codebase, proposes components by invasiveness tier (hooks, skills, CLAUDE.md, lint configs, patterns), and applies only what the developer approves. Use when the user says adopt, retrofit, "apply agent-starter to this project", or wants starter patterns in an existing codebase.
-user_invocable: true
-allowed-tools:
-- Read
-- Write
-- Edit
-- Bash
-- Glob
-- Grep
+disable-model-invocation: true
+allowed-tools: Read Write Edit Bash Glob Grep
 ---
 
 # Adopt agent-starter in an Existing Project
@@ -36,12 +30,20 @@ merge-don't-overwrite, opt-in per component**.
 
 ## Phase 1: Interview
 
+**Starter root:** `${CLAUDE_PLUGIN_ROOT}`. A path here means this skill is running
+as the agent-starter plugin: the plugin already provides every skill and agent and
+wires the hooks through its `hooks/hooks.json`, so never propose installing hooks
+or skills, and `<starter-root>` below means that path. A value that starts with
+`$` means the skill was copied into `~/.claude/skills/`: ask for the repo path
+(item 2) and use it as `<starter-root>`.
+
 Ask one at a time:
 
 1. **Components** - which are you interested in? (hooks / skills / CLAUDE.md +
    memory / lint configs / code patterns / "audit first, then decide")
-2. **Repo path** - local path to agent-starter, e.g. `~/code/agent-starter`
-   (only needed if files will be copied).
+2. **Repo path** - only when not running as the plugin: local path to
+   agent-starter, e.g. `~/code/agent-starter` (only needed if files will be
+   copied).
 
 ## Phase 2: Audit (read-only)
 
@@ -64,23 +66,27 @@ Build a gap report before proposing anything.
   the `@shadcn/lint` fragment (Tier 3). Record the ESLint major.minor while
   here: the plugin needs 9.30+.
 - **Instructions:** `CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/`, `AGENTS.md`
-- **Hooks:** `.claude/settings.json` hook entries; agent-starter hooks already
-  installed system-wide (`~/.claude/hooks/.agent-starter-version` - record the
-  stamped version to compare against the repo `VERSION`)
-- **Skills:** which starter skills are already present system-wide - check
-  `~/.claude/skills/{commit,commit-push-pr,simplify,remember,dream,new-project,adopt-project,reflect,test-audit}`.
-  Hooks and skills are **user-global**, so anything already installed already
-  covers this project - don't re-propose it.
+- **Hooks:** `.claude/settings.json` hook entries; when not running as the
+  plugin, agent-starter hooks already installed system-wide
+  (`~/.claude/hooks/.agent-starter-version` - record the stamped version to
+  compare against the repo `VERSION`)
+- **Skills and agents:** when running as the plugin, all are already provided:
+  skip this check. Otherwise check which starter skills are already present
+  system-wide:
+  `~/.claude/skills/{commit,commit-push-pr,dep-vuln-update,remember,dream,new-project,adopt-project,reflect,test-audit,product-critic,subagent-dispatch}`
+  and agents at `~/.claude/agents/{code-reviewer,test-auditor}.md`.
+  Hooks, skills and agents are **user-global**, so anything already installed
+  already covers this project - don't re-propose it.
 - **Tests:** `package.json` `scripts.test`, pytest/tox config, Makefile targets
   - Also record the test file count, the test projects (unit, integration,
     e2e), and the number of test-only exports from
-    `python3 -I <repo-path>/skills/test-audit/scripts/find-test-only-exports.py .`
+    `python3 -I <starter-root>/skills/test-audit/scripts/find-test-only-exports.py .`
     This is informational: adoption never prunes tests.
-- **File-size health:** run `bash <repo-path>/hooks/check-codebase-health.sh`
+- **File-size health:** run `bash <starter-root>/hooks/check-codebase-health.sh`
   from the project root, or
   `find src -name '*.ts' -o -name '*.py' | xargs wc -l | sort -rn | head -20`
 - **Code intelligence and generated files:** run
-  `python3 -I <repo-path>/skills/adopt-project/scripts/harness_audit.py .`.
+  `python3 -I "${CLAUDE_SKILL_DIR}/scripts/harness_audit.py" .`.
   `languages` lists each language with enough tracked files to earn an LSP
   plugin, the server binary it needs, and whether that binary is on PATH.
   `deny` lists build output, minified bundles, source maps, and other
@@ -97,22 +103,27 @@ is applied unapproved.
 
 ### Tier 1 - Non-invasive (no project-file conflicts possible)
 
-- **Hooks:** skip if the audit found them already installed and current (stamped
+- **Hooks:** skip when running as the plugin (`hooks/hooks.json` wires them).
+  Otherwise skip if the audit found them already installed and current (stamped
   version matches the repo `VERSION`) - they're user-global and already cover
-  this project. If stale, offer to update by re-running `bash <repo-path>/install.sh`
+  this project. If stale, offer to update by re-running `bash <starter-root>/install.sh`
   (idempotent). Otherwise run it now: it installs to `~/.claude/hooks/` and
   merges the settings.json wiring with jq. Note for the developer: hooks are
   **user-global** - they will also fire in their other projects.
-- **Skills:** copy only the ones the audit found **missing** from
-  `<repo-path>/skills/` to `~/.claude/skills/`; leave already-present skills
-  as-is (`for s in ...; do [ -d ~/.claude/skills/$s ] || cp -r <repo-path>/skills/$s ~/.claude/skills/; done`).
+- **Skills and agents:** skip when running as the plugin. Otherwise copy only
+  the ones the audit found **missing** from `<starter-root>/skills/` to
+  `~/.claude/skills/` and from `<starter-root>/agents/` to `~/.claude/agents/`;
+  leave already-present ones as-is
+  (`for s in ...; do [ -d ~/.claude/skills/$s ] || cp -r <starter-root>/skills/$s ~/.claude/skills/; done`,
+  and the same per `agents/$a.md` file).
+  For code cleanup, point the developer at Claude Code's built-in `/simplify`.
 - **Self-improvement ledger:**
   `mkdir -p .harness/reflections && echo '.harness/ledger.jsonl' >> .gitignore`
   - the hooks log to it automatically; `/reflect` reads it.
 
 ### Tier 2 - Additive (append, never replace)
 
-- **No CLAUDE.md** → copy `<repo-path>/templates/CLAUDE.md`, fill in project
+- **No CLAUDE.md** → copy `<starter-root>/templates/CLAUDE.md`, fill in project
   name and description.
 - **CLAUDE.md exists** → append only the sections it lacks: Memory, Git
   Safety, Implementation Notes, Self-improvement loop. Read the existing
@@ -122,6 +133,14 @@ is applied unapproved.
   counts as the Memory section: do not append the new one beside it. Offer to
   replace that block with the template's shorter Memory section instead, as
   its own approved change.
+- **AGENTS.md exists, no CLAUDE.md** → propose a `CLAUDE.md` that starts with a
+  line containing only `@AGENTS.md`, followed by the starter template content.
+  Claude reads `AGENTS.md` on its own only when no `CLAUDE.md` exists, so the
+  import keeps it loaded once `CLAUDE.md` is added. If both files exist and
+  `CLAUDE.md` does not import `AGENTS.md`, offer to add that line.
+- **`.worktreeinclude`** → at the repo root, listing `CLAUDE.local.md` so
+  every worktree Claude Code creates gets the developer's local instructions
+  (same syntax as `.gitignore`). Append to an existing file; never replace it.
 - **`.claude/rules/starter-patterns.md`** → the apply-on-touch file (Tier 4).
 - **LSP plugins** → for each approved `languages` entry, run
   `claude plugin install <plugin>@claude-plugins-official --scope project`,
@@ -184,9 +203,17 @@ not dead code to delete.
 
 ### Tier 4 - Gradual-only (never a bulk refactor)
 
-Write `.claude/rules/starter-patterns.md` with apply-on-touch guidance:
+Write `.claude/rules/starter-patterns.md` with apply-on-touch guidance. The
+`paths:` frontmatter scopes it to source files, so it loads when Claude touches
+one instead of at every session start; narrow the globs to the project's
+languages:
 
 ```markdown
+---
+paths:
+  - "**/*.{ts,tsx,js,jsx,mjs,cjs,py}"
+---
+
 # Starter patterns - apply on touch
 
 Apply these when already editing the relevant code. Never as a bulk refactor.
@@ -238,5 +265,10 @@ Confirm each item before reporting done:
 - [ ] Project tests + lint pass (or were already red and are unchanged)
 - [ ] No test deleted or rewritten on the adoption branch
 - [ ] `.harness/ledger.jsonl` gitignored, if the loop was adopted
+- [ ] `.worktreeinclude` lists `CLAUDE.local.md`, if it was adopted
+- [ ] `/context all` in a fresh session lists `CLAUDE.md` (and any rules)
+      under **Memory files**
+- [ ] `/doctor prompt-audit` reports no new stale or contradictory
+      instruction files
 - [ ] Contradictions surfaced and the developer's choices recorded
       (in CLAUDE.md or the implementation notes)

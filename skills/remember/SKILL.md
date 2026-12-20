@@ -1,15 +1,7 @@
 ---
 name: remember
-description: Review auto-memory entries and propose promotions to CLAUDE.md, CLAUDE.local.md, or shared memory. Also detects outdated, conflicting, and duplicate entries across memory layers.
-user_invocable: true
-when_to_use: Use when you want to review, organize, or promote auto-memory entries. Also useful for cleaning up outdated or conflicting entries across CLAUDE.md, CLAUDE.local.md, and auto-memory.
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Glob
-  - Grep
-  - Bash
+description: Review auto-memory entries and propose promotions to CLAUDE.md, CLAUDE.local.md, a skill, or a path-scoped rule, and flag outdated, conflicting, and duplicate entries across memory layers. Use when the user wants to review, organize, promote, or clean up memory, or asks where a remembered fact belongs.
+allowed-tools: Read Glob Grep Bash
 ---
 
 # Memory Review
@@ -20,7 +12,7 @@ Review the user's memory landscape and produce a clear report of proposed change
 ## Steps
 
 ### 1. Gather all memory layers
-Read CLAUDE.md and CLAUDE.local.md from the project root (if they exist). Your auto-memory content is already in your system prompt - review it there. Note which team memory sections exist, if any.
+Read CLAUDE.md and CLAUDE.local.md from the project root (if they exist), and any files under `.claude/rules/`. Only the first 200 lines or 25KB of the auto-memory `MEMORY.md` index load into context, and the topic files it points to do not load at startup. Locate the memory directory (`~/.claude/projects/<project>/memory/`, or the `autoMemoryDirectory` setting if set), read `MEMORY.md` in full, then read each topic file you need to classify. Note which team memory sections exist, if any.
 
 **Success criteria**: You have the contents of all memory layers and can compare them.
 
@@ -31,6 +23,8 @@ For each substantive entry in auto-memory, determine the best destination:
 |---|---|---|
 | **CLAUDE.md** | Project conventions and instructions for Claude that all contributors should follow | "use bun not npm", "API routes use kebab-case", "test command is bun test", "prefer functional style" |
 | **CLAUDE.local.md** | Personal instructions for Claude specific to this user, not applicable to other contributors | "I prefer concise responses", "always explain trade-offs", "don't auto-commit", "run tests before committing" |
+| **A skill** | A multi-step procedure Claude should follow on request | "how to cut a release", "steps to add a new API endpoint" |
+| **A path-scoped `.claude/rules/` file** | A convention that only matters for one part of the codebase; give it a `paths:` glob so it loads only when Claude touches those files | "API handlers validate input with zod", "migrations are append-only" |
 | **Team memory** | Org-wide knowledge that applies across repositories (only if team memory is configured) | "deploy PRs go through #deploy-queue", "staging is at staging.internal", "platform team owns infra" |
 | **Stay in auto-memory** | Working notes, temporary context, or entries that don't clearly fit elsewhere | Session-specific observations, uncertain patterns |
 

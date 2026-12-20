@@ -1,7 +1,6 @@
 ---
 name: test-audit
 description: Use when auditing, pruning or sweeping a test suite, when deciding whether a new or changed test earns its place, when a test passes but would not catch the bug it is named for, or when production exports exist only so tests can reach them.
-user_invocable: true
 allowed-tools:
   - Agent
   - Bash
@@ -87,7 +86,7 @@ product bug: reproduce it and repair the owner, never delete the test for it.
 ### Phase 1: Inventory
 
 - Run the finder from the repo root:
-  `python3 -I <this skill's directory>/scripts/find-test-only-exports.py .`
+  `python3 -I "${CLAUDE_SKILL_DIR}/scripts/find-test-only-exports.py" .`
   It prints `status, test-file refs, path, export, flag` per line:
   - `TEST-ONLY`: no production reference, at least one test reference.
   - `USED-IN-FILE`: used inside its own file plus tests; exported only so a test
@@ -100,8 +99,9 @@ product bug: reproduce it and repair the owner, never delete the test for it.
   candidate.
 - Split the suite into **lanes** along production owner boundaries (not file
   prefixes). Give each test file exactly one lane. When the suite is too large
-  to read in full in one context, give each lane its own read-only agent; load
-  `subagent-dispatch` to pick the tier.
+  to read in full in one context, give each lane its own read-only `test-auditor`
+  agent (shipped in this plugin's `agents/`, tools limited to Read, Grep, Glob and
+  Bash), and load the `subagent-dispatch` skill to pick the model tier.
 
 ### Phase 2: Ledger (read-only)
 

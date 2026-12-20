@@ -1,7 +1,6 @@
 ---
 name: dream
-description: Memory consolidation - review, merge, prune, and index memory files. Run periodically to keep memories organized and up-to-date.
-user_invocable: true
+description: Consolidate auto-memory by merging near-duplicates, pruning stale or contradicted entries, and re-indexing MEMORY.md. Use when memory has grown cluttered, MEMORY.md nears its 200-line limit, or on a periodic cleanup pass.
 allowed-tools:
   - Read
   - Write
@@ -17,7 +16,7 @@ You are performing a dream - a reflective pass over your memory files. Synthesiz
 
 ## Phase 1 - Orient
 
-- `ls` the memory directory to see what already exists
+- `ls` the memory directory (`~/.claude/projects/<project>/memory/`, or the `autoMemoryDirectory` setting if set) to see what already exists
 - Read `MEMORY.md` to understand the current index
 - Skim existing topic files so you improve them rather than creating duplicates
 - If `logs/` or `sessions/` subdirectories exist, review recent entries there
@@ -29,7 +28,8 @@ Look for new information worth persisting. Sources in rough priority order:
 1. **Daily logs** (`logs/YYYY/MM/YYYY-MM-DD.md`) if present - these are the append-only stream
 2. **Existing memories that drifted** - facts that contradict something you see in the codebase now
 3. **Transcript search** - if you need specific context, grep transcripts for narrow terms:
-   `grep -rn "<narrow term>" .claude/transcripts/ --include="*.jsonl" | tail -50`
+   `grep -rn "<narrow term>" ~/.claude/projects/<project>/ --include="*.jsonl" | tail -50`
+   (session transcripts live in `~/.claude/projects/<project>/`, one `.jsonl` per session)
 
 Don't exhaustively read transcripts. Look only for things you already suspect matter.
 

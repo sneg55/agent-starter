@@ -243,8 +243,8 @@ def hook_main():
     context = (
         f"dep-vuln check at {gate} time in {root}: {len(findings)} open advisories, {len(fixable)} with a fixed version.\n"
         + "\n".join(lines)
-        + "\nThe command was not blocked. Tell the user in one line and ask whether to fix them now with the "
-        "dep-vuln-update skill. Do not start fixing without a yes."
+        + "\nThe command was not blocked. Tell the user in one line that they can run "
+        "/dep-vuln-update to fix them. Do not start fixing unless they run it."
     )
     print(json.dumps({
         "systemMessage": f"dep-vuln: {len(findings)} advisories ({len(fixable)} fixable) in {root.name}",
