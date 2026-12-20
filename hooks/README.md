@@ -43,19 +43,20 @@ chmod +x ~/.claude/hooks/*.sh ~/.claude/hooks/*.py ~/.claude/hooks/lib/*.sh
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/check-file-size.sh",
-            "timeout": 5,
-            "statusMessage": "Checking file size..."
+            "command": "\"$HOME/.claude/hooks/post-edit.sh\"",
+            "timeout": 40,
+            "statusMessage": "Checking edit..."
           }
         ]
       }
     ],
     "SessionStart": [
       {
+        "matcher": "startup",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/check-codebase-health.sh .",
+            "command": "\"$HOME/.claude/hooks/check-codebase-health.sh\" .",
             "timeout": 15,
             "statusMessage": "Checking codebase health..."
           }
@@ -66,14 +67,30 @@ chmod +x ~/.claude/hooks/*.sh ~/.claude/hooks/*.py ~/.claude/hooks/lib/*.sh
 }
 ```
 
+The plugin's `hooks/hooks.json` wires these in exec form (`command` plus `args`, no shell), so paths with spaces need no quoting. `install.sh` writes shell-form commands with each path in double quotes, and re-running it upgrades an older wiring in place (unquoted paths, the three separate post-edit entries, the `/loop` review on `UserPromptSubmit`) instead of duplicating it.
+
 ## Available Hooks
 
+### post-edit.sh
+**Event:** PostToolUse (Edit, Write)
+**What it does:** Runs `lint-on-edit.sh`, then `check-file-size.sh`, then `check-silent-errors.sh` in sequence on the same stdin payload. This is the only PostToolUse entry the plugin wires for those three.
+
+Claude Code runs every hook matching an event in parallel. `lint-on-edit.sh` rewrites the file (`biome --write`, `eslint --fix`, `ruff check --fix`, `ruff format`), so when it ran beside the other two, the size and silent-error checks could read the file before or after the rewrite. One dispatcher makes the order fixed: the size and silent-error checks always see the linted file.
+
+- If any step exits 2, `post-edit.sh` exits 2 with the combined stderr of every step. The write has already happened (PostToolUse cannot refuse it), so this flags the result to Claude, which fixes it on the next turn.
+- Otherwise each step's warnings are merged into one `hookSpecificOutput.additionalContext` object and the dispatcher exits 0. That is how a warning reaches Claude: stderr from a hook that exits 0 is never shown to it.
+- A step that fails in some other way (for example malformed input, exit 1) makes the dispatcher exit 1 with the stderr, a non-blocking error the user can see.
+- The timeout is 40 seconds, the sum of the steps' own limits (30 + 5 + 5).
+- It forwards its arguments and stdin, so the positional-path form used by CI still works.
+
+The three steps stay runnable on their own and are what the opt-in wiring and the tests call. Every one emits warnings the same way: PostToolUse JSON with `additionalContext` on stdout, exit 0.
+
 ### check-file-size.sh
-**Event:** PostToolUse (Write, Edit)
-**What it does:** Checks every file Claude writes or edits (wire to both - a file can grow past the limit through repeated Edits):
-- **Modules** (`.ts`, `.py`, ...): **>300 lines BLOCKS** the write (exit 2), **>200 WARNS**
-- **Stylesheets** (`.css`, `.scss`, `.sass`, `.less`): **>400 BLOCKS**, **>250 WARNS**
-- **Single-file components** (`.astro`, `.vue`, `.svelte`): **>400 BLOCKS**, **>250 WARNS**
+**Event:** PostToolUse (Write, Edit), through `post-edit.sh`
+**What it does:** Checks every file Claude writes or edits (a file can grow past the limit through repeated Edits). Over the block threshold it exits 2, which flags the write to Claude (the file is already written); over the warn threshold it passes the advice to Claude as `additionalContext`:
+- **Modules** (`.ts`, `.py`, ...): **>300 lines flags** the write (exit 2), **>200 WARNS**
+- **Stylesheets** (`.css`, `.scss`, `.sass`, `.less`): **>400 flags**, **>250 WARNS**
+- **Single-file components** (`.astro`, `.vue`, `.svelte`): **>400 flags**, **>250 WARNS**
 - Skips non-code files (.md, .mdx, .markdown, .json, .yaml, etc.)
 - Suggests extraction targets that fit the language: types/constants/validation/utils
   for modules, and layers (tokens, base, components, states) for stylesheets
@@ -97,51 +114,39 @@ The split advice stays the hook's, so a project can move the line but cannot tur
 advice into something unhelpful.
 
 ### lint-on-edit.sh
-**Event:** PostToolUse (Write, Edit)
+**Event:** PostToolUse (Write, Edit), through `post-edit.sh`
 **What it does:** Runs Biome (`biome check --write`) then ESLint (`eslint --fix --max-warnings 0`) on any `.ts/.tsx/.js/.jsx/.mjs/.cjs` file Claude writes. Each tool runs only if its config + local binary are present.
 - **Exit 2** with the tool output on stderr if errors remain - Claude sees the errors and self-corrects on the next turn.
 - Biome handles format + fast syntactic rules with autofix; ESLint handles type-aware + plugin rules (import resolution, sonarjs, security).
 - Opt-in `tsc --noEmit` per project: `touch .claude/enable-typecheck-on-edit` in the project root.
 - No-ops silently when no `package.json` is present or when neither tool is installed.
 - **Python:** runs `ruff check --fix`, then `ruff format`, on `.py` files when a ruff binary is available (`.venv/bin/ruff` or on PATH). No-ops when ruff or a project root (pyproject/setup.py/requirements/.git) is absent.
-- **Python type-check:** opt-in `mypy` per project (the type-aware step, like `tsc` on the TS path): `touch .claude/enable-typecheck-on-edit` in the project root. The marker is your consent - when it's present and no mypy binary is found (`.venv/bin/mypy` or on PATH), the hook installs mypy (into `.venv` when present, otherwise via `pip`/`python3 -m pip`) rather than silently skipping. It then runs `mypy <file>` and blocks (exit 2) on type errors. If the install fails (no network/pip), it warns without blocking the edit.
+- **Python type-check:** opt-in `mypy` per project (the type-aware step, like `tsc` on the TS path): `touch .claude/enable-typecheck-on-edit` in the project root. The marker is your consent - when it's present and no mypy binary is found (`.venv/bin/mypy` or on PATH), the hook installs mypy (into `.venv` when present, otherwise via `pip`/`python3 -m pip`) rather than silently skipping. It then runs `mypy <file>` and exits 2 on type errors. If the install fails (no network/pip), it passes a warning to Claude as `additionalContext` and exits 0.
 
 Pairs with `templates/biome.jsonc` + `templates/eslint.config.mjs` (TS) and `templates/ruff.toml` + `templates/pyrightconfig.json` (Python). See `guides/lint-rules-for-ai.md` for the rule rationale and split.
 
-Add to `settings.json`:
-
-```json
-{
-  "matcher": "Write|Edit",
-  "hooks": [
-    {
-      "type": "command",
-      "command": "~/.claude/hooks/lint-on-edit.sh",
-      "timeout": 30,
-      "statusMessage": "Linting..."
-    }
-  ]
-}
-```
-
 ### check-codebase-health.sh
-**Event:** SessionStart
+**Event:** SessionStart, matcher `startup`
 **What it does:** On every new session, reports:
 - File size distribution across the codebase
 - Percentage of files under 200 lines (target: 64%)
 - Lists any files over 500 lines that need splitting
 - Only outputs when there are issues (silent when healthy)
 
+The report goes to stdout, because SessionStart adds plain stdout to Claude's context; stderr from a hook that exits 0 is never seen by Claude. The `startup` matcher keeps it from re-running on resume, clear, and compact.
+
 ### track-reads.sh + require-read-before-edit.sh
-**Events:** PostToolUse (Read) + PreToolUse (Edit, Write)
+**Events:** PostToolUse (Read) + UserPromptSubmit + PreToolUse (Edit, Write)
 **What they do together:** Force a Read before every Edit/Write in a session. `track-reads.sh` logs every Read to `$CLAUDE_SESSION_DIR/read-files.txt`; `require-read-before-edit.sh` blocks any Edit/Write to an existing file that isn't in that log.
+
+Files mentioned with `@path` in a prompt are inserted without any tool call, so no PreToolUse or PostToolUse hook fires for them, and the guard would block edits to a file the user handed Claude directly. With `--with-read-guard`, `track-reads.sh` is also wired on UserPromptSubmit: it reads `.prompt`, extracts the `@path` mentions, resolves relative ones against the payload `cwd`, and logs the ones that are existing files. Trailing punctuation on a mention is ignored, and email addresses and nonexistent paths are not recorded.
 
 > **Largely superseded:** recent Claude Code versions enforce read-before-edit natively - Edit fails without a prior Read, and Write refuses to overwrite an unread file. Keep this pair only for older versions, or if you want the attempted-unread-edit signal in the `.harness` ledger. `install.sh` wires it only with `--with-read-guard`.
 
 - **Why:** LLMs routinely edit files from memory rather than current contents. This catches hallucinated edits before they corrupt files.
 - **Exempt paths:** add globs to `.claude/read-before-edit-exempt` (one per line).
 - **Escape hatch:** set `CLAUDE_SKIP_READ_CHECK=1` to disable.
-- **Install both** - the pre-hook fails open with a warning if the post-hook isn't logging.
+- **Install all three entries** - the pre-hook fails open if the log does not exist yet, passing Claude a warning as PreToolUse `additionalContext`.
 
 Add to `settings.json`:
 
@@ -149,20 +154,23 @@ Add to `settings.json`:
 {
   "PostToolUse": [
     { "matcher": "Read",
-      "hooks": [{ "type": "command", "command": "~/.claude/hooks/track-reads.sh", "timeout": 3 }] }
+      "hooks": [{ "type": "command", "command": "\"$HOME/.claude/hooks/track-reads.sh\"", "timeout": 3 }] }
+  ],
+  "UserPromptSubmit": [
+    { "hooks": [{ "type": "command", "command": "\"$HOME/.claude/hooks/track-reads.sh\"", "timeout": 3 }] }
   ],
   "PreToolUse": [
     { "matcher": "Edit|Write",
-      "hooks": [{ "type": "command", "command": "~/.claude/hooks/require-read-before-edit.sh", "timeout": 3 }] }
+      "hooks": [{ "type": "command", "command": "\"$HOME/.claude/hooks/require-read-before-edit.sh\"", "timeout": 3 }] }
   ]
 }
 ```
 
 ### check-silent-errors.sh
-**Event:** PostToolUse (Write, Edit)
-**What it does:** Blocks writes that introduce silent error handling. Catches bare `except:`, `except: pass`, `except: ...`, empty `catch {}`, and `catch` blocks whose only body is `console.log`.
+**Event:** PostToolUse (Write, Edit), through `post-edit.sh`
+**What it does:** Flags writes that introduce silent error handling. Catches bare `except:`, `except: pass`, `except: ...`, empty `catch {}`, and `catch` blocks whose only body is `console.log`.
 
-- **Exit 2** with specific line numbers on stderr so Claude can fix and retry.
+- **Exit 2** with specific line numbers on stderr so Claude can fix and retry. The write has already happened, so this flags it rather than preventing it.
 - Exempt a single site with an inline comment: `// silent-ok` (JS/TS) or `# silent-ok` (Python).
 - Skips `*/scratchpad/*`. A one-off probe in the session scratchpad is deleted with the
   session, so holding it to the re-raise-or-log-with-context contract is noise, not safety.
@@ -171,7 +179,7 @@ Add to `settings.json`:
 - Pairs with the guidance in `guides/hooks-reference.md` § "Block silent error patterns".
 
 ### block-dangerous-commands.sh
-**Event:** PreToolUse (Bash)
+**Event:** PreToolUse (`Bash|PowerShell`), with `"onFailure": "block"`
 **What it does:** Blocks destructive shell commands before they run: `git push --force`/`-f` (suggests `--force-with-lease`), `git reset --hard/--merge`, `git clean -f`, `git checkout -- .` / `git restore .`, recursive `rm` on `/`, `/*`, `~` or `$HOME`, and `chmod -R 777 /`.
 
 - **Exit 2** with the matched reason on stderr so Claude can pick a safer alternative.
@@ -180,23 +188,35 @@ Add to `settings.json`:
   is **not** stored: a blocked command is the one most likely to be carrying a
   token, a signed URL, or customer data, and the ledger is durable on-disk state.
   Set `CLAUDE_LEDGER_VERBOSE=1` to keep the full command locally when debugging.
-- **Escape hatch:** set `CLAUDE_ALLOW_DANGEROUS=1` after the developer explicitly approves.
+- **`onFailure: "block"`** makes a missing script, a crash, or a timeout block the command instead of letting it through. Needs Claude Code v2.1.295 or later.
+- **Escape hatch:** the developer launches `claude` with `CLAUDE_ALLOW_DANGEROUS=1` in its environment, after explicitly approving. A hook inherits Claude Code's environment, not the environment of the command Claude runs, so putting the variable in front of a command Claude executes has no effect.
 
 Add to `settings.json`:
 
 ```json
 {
   "PreToolUse": [
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "~/.claude/hooks/block-dangerous-commands.sh", "timeout": 3, "statusMessage": "Checking command safety..." }] }
+    { "matcher": "Bash|PowerShell",
+      "hooks": [{ "type": "command", "command": "\"$HOME/.claude/hooks/block-dangerous-commands.sh\"", "timeout": 3, "onFailure": "block", "statusMessage": "Checking command safety..." }] }
   ]
 }
 ```
 
 ### rm-scope-guard.py
-**Event:** PreToolUse (Bash)
-**What it does:** Allows `rm` whose targets are inside the working directory, blocks `rm`
+**Event:** PreToolUse (`Bash|PowerShell`), with `"onFailure": "block"`
+**What it does:** Allows `rm` whose targets are inside the project, blocks `rm`
 whose targets escape it: absolute paths, `../` escapes, `~/...`, `$HOME/...`.
+
+It has no `if` filter on purpose: `Bash(rm *)` would skip `sudo rm` and `/bin/rm`, which the
+script catches by scanning every segment for the `rm` token.
+
+**The boundary is `CLAUDE_PROJECT_DIR`, not the payload `cwd`.** `cwd` follows Claude through
+every `cd`, so a boundary taken from it widens with each `cd ..`. The guard allows the project
+directory, plus the git toplevel of the payload `cwd` only when its `git rev-parse
+--git-common-dir` resolves to the same common directory as the project's, so a worktree of the
+same repository still works and an unrelated repository does not. Relative targets still
+resolve against the payload `cwd`. Only when `CLAUDE_PROJECT_DIR` is unset does it fall back to
+`cwd` as the boundary.
 
 `block-dangerous-commands.sh` catches only `rm` on `/`, `/*`, `~`, and `$HOME`, which is the
 catastrophic case and not the common one. The common one is an agent tidying up and reaching
@@ -205,8 +225,8 @@ one directory too far. The two hooks are complementary; wire both.
 - **Exit 2** listing the escaping targets, with the alternatives: move the path into a
   project-local `.trash/`, or run the `rm` from a shell outside Claude.
 - Logs an `rm-scope` event to the `.harness` ledger.
-- **Escape hatch:** `CLAUDE_ALLOW_DANGEROUS=1`, the same variable
-  `block-dangerous-commands.sh` uses.
+- **Escape hatch:** the developer launches `claude` with `CLAUDE_ALLOW_DANGEROUS=1`, the
+  same variable `block-dangerous-commands.sh` uses.
 
 Tokenizing is quote-aware (`shlex` with `punctuation_chars`), so the remote payload of
 `ssh host 'cd /opt/app && rm -rf cache'` stays one argument and is never judged against the
@@ -218,8 +238,8 @@ Four things it deliberately handles, each of which is a bypass if missed:
 
 - **`cd` is tracked across the command.** `cd .. && rm -rf sibling` resolves the target
   against the parent, not against the payload's cwd. The *boundary* stays fixed at the
-  session's working directory: `cd` changes where a relative path resolves, never how far
-  the guard lets you reach. `cd -` makes the directory unknowable, so relative targets after
+  project directory: `cd` changes where a relative path resolves, never how far the guard
+  lets you reach. `cd -` makes the directory unknowable, so relative targets after
   it are treated as escaping.
 - **Wrapped invocations.** `sudo -n rm`, `command rm`, `env rm`, `\rm`, and `/bin/rm` are all
   found, by scanning each segment for the `rm` token rather than by requiring it first.
@@ -244,7 +264,9 @@ checkout it instructs Claude to ask, before the first edit, whether to take a fr
 instead. Other sessions and agents use that same checkout, so a branch flip there can
 silently revert a peer's edits.
 
-`worktree-exit-offer.sh` fires on Stop and tells you the worktree is safe to leave, but only
+`worktree-exit-offer.sh` fires on Stop and reads the payload `cwd` to find the worktree, not
+`CLAUDE_PROJECT_DIR`, which stays on the original tree after Claude enters a worktree. It
+tells you the worktree is safe to leave, but only
 once it is clean and fully pushed to its upstream: that is the one moment when exiting loses
 nothing. It is silent in the main checkout, on a dirty tree, on a detached HEAD, with no
 upstream, and with any unpushed commit.
@@ -272,7 +294,8 @@ approval. It never writes them.
 
 It fires at most once per session (a marker under `$CLAUDE_SESSION_DIR`, default
 `~/.claude/session`), never while `stop_hook_active` is set, and only in a project with a
-`.harness/ledger.jsonl`. Raise or lower the floor with `HARNESS_NUDGE_MIN_EVENTS`.
+`.harness/ledger.jsonl`. It finds the project from the payload `cwd` (falling back to
+`CLAUDE_PROJECT_DIR`), so a session working inside a worktree reads that worktree's ledger. Raise or lower the floor with `HARNESS_NUDGE_MIN_EVENTS`.
 
 Unlike `worktree-exit-offer.sh`, this one does block the Stop, because the proposal needs
 the model and the session's context. That costs a turn, which is why it is opt-in and gated
@@ -342,11 +365,11 @@ versions to the OSV.dev API.
 Also a house style. Wire it if em dashes read as machine-written to you.
 
 ### suggest-loop-improvements.sh
-**Event:** UserPromptSubmit
+**Event:** UserPromptExpansion, matcher `loop`
 **What it does:** When you run `/loop`, injects an instruction that has Claude propose 2-3 improved, drop-in replacements for the command before it runs, then present them with the `AskUserQuestion` tool so you pick one interactively (A / B / C, plus "Run original unchanged") - no copy-paste. Claude runs only the option you select.
 
 - The hook does **no LLM work and spawns no nested session** - it only injects context, so the already-running model generates the variants. Fast (<50ms), needs no API key.
-- Filters by prompt text (`UserPromptSubmit` has no matcher), so it is a silent no-op for every other prompt.
+- `UserPromptExpansion` matches on the command name, so Claude Code only runs the hook for `/loop`. It fires when a typed command expands into a prompt, and its plain stdout is added to Claude's context. The hook still checks that `.prompt` starts with `/loop`, so any other command is a silent no-op.
 - Each replacement adds only the missing precision - explicit success criteria, a stop condition, bounded scope, a verification step - while preserving your interval and args.
 - Non-blocking (exit 0): if the command is already solid, or the session is headless (no interactive prompt), the original runs unchanged.
 
@@ -356,10 +379,11 @@ Add to `settings.json`:
 
 ```json
 {
-  "UserPromptSubmit": [
+  "UserPromptExpansion": [
     {
+      "matcher": "loop",
       "hooks": [
-        { "type": "command", "command": "~/.claude/hooks/suggest-loop-improvements.sh", "timeout": 10, "statusMessage": "Reviewing loop instructions..." }
+        { "type": "command", "command": "\"$HOME/.claude/hooks/suggest-loop-improvements.sh\"", "timeout": 10, "statusMessage": "Reviewing loop instructions..." }
       ]
     }
   ]
@@ -367,9 +391,9 @@ Add to `settings.json`:
 ```
 
 ## Exit Code Behavior
-- **Exit 0** - success, proceed normally
-- **Exit 2** - BLOCK the action, stderr shown to Claude as error
-- **Other** - warning shown to user, doesn't block
+- **Exit 0** - success. Claude does not see stderr from a hook that exits 0. To show Claude a warning, print JSON with `hookSpecificOutput.additionalContext` on stdout (PreToolUse, PostToolUse), or plain stdout on SessionStart, UserPromptSubmit, and UserPromptExpansion.
+- **Exit 2** - on events that can block (PreToolUse, UserPromptSubmit, Stop, and others), BLOCKS the action and shows stderr to Claude. On PostToolUse the tool has already run, so exit 2 does not block: it shows stderr to Claude as a flag on the write.
+- **Other** - non-blocking error: the action proceeds. A hook with `"onFailure": "block"` blocks on any failure or timeout instead.
 
 ## Hook input: JSON on stdin
 

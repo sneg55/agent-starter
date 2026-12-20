@@ -17,7 +17,10 @@ git -C "$MAIN" add README.md
 git -C "$MAIN" commit -qm seed
 
 context() { CLAUDE_PROJECT_DIR="$1" bash "$PROMPT" | jq -r '.hookSpecificOutput.additionalContext // ""'; }
-message() { CLAUDE_PROJECT_DIR="$1" bash "$OFFER" | jq -r '.systemMessage // ""'; }
+message() {
+  jq -nc --arg c "$1" '{hook_event_name:"Stop",cwd:$c}' \
+    | CLAUDE_PROJECT_DIR="$MAIN" bash "$OFFER" | jq -r '.systemMessage // ""'
+}
 
 assert_eq "SHARED" "$(context "$MAIN" | grep -o 'SHARED' | head -1)" \
   "main checkout is reported as the shared checkout"

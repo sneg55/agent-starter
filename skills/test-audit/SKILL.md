@@ -1,7 +1,6 @@
 ---
 name: test-audit
 description: Use when auditing, pruning or sweeping a test suite, when deciding whether a new or changed test earns its place, when a test passes but would not catch the bug it is named for, or when production exports exist only so tests can reach them.
-user_invocable: true
 allowed-tools:
   - Agent
   - Bash
@@ -79,7 +78,7 @@ product bug: reproduce it and repair the owner, never delete the test for it.
 
 - Work in a fresh worktree from `origin/main`, never the shared checkout. Run
   commands from inside that worktree: the agent-starter `rm-scope-guard` hook
-  blocks deletes outside the working directory. If you cannot, say up front that
+  blocks deletes outside the project and its worktrees. If you cannot, say up front that
   file deletions will be handed to the user as one `git rm` command.
 - Record the baseline at the pinned SHA: test file count, test LOC, and the
   pass/fail state of every in-scope file. Baseline failures go on their own list.
@@ -87,7 +86,7 @@ product bug: reproduce it and repair the owner, never delete the test for it.
 ### Phase 1: Inventory
 
 - Run the finder from the repo root:
-  `python3 -I <this skill's directory>/scripts/find-test-only-exports.py .`
+  `python3 -I "${CLAUDE_SKILL_DIR}/scripts/find-test-only-exports.py" .`
   It prints `status, test-file refs, path, export, flag` per line:
   - `TEST-ONLY`: no production reference, at least one test reference.
   - `USED-IN-FILE`: used inside its own file plus tests; exported only so a test
@@ -100,8 +99,12 @@ product bug: reproduce it and repair the owner, never delete the test for it.
   candidate.
 - Split the suite into **lanes** along production owner boundaries (not file
   prefixes). Give each test file exactly one lane. When the suite is too large
-  to read in full in one context, give each lane its own read-only agent; load
-  `subagent-dispatch` to pick the tier.
+  to read in full in one context, give each lane its own read-only test-auditor
+  agent: `agent-starter:test-auditor` when installed as the plugin, `test-auditor`
+  when copied to `~/.claude/agents/`. Its tools are limited to Read, Grep, Glob and
+  Bash. If neither is installed (a skills-only install), use a general-purpose
+  subagent and tell it to stay read-only. Load the `subagent-dispatch` skill to
+  pick the model tier.
 
 ### Phase 2: Ledger (read-only)
 

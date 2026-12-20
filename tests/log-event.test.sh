@@ -59,19 +59,18 @@ file=$(jq -r '.file' "$tmp/.harness/ledger.jsonl")
 assert_eq "web/src/a.css" "$file" "workspace path relative to repo root"
 rm -rf "$tmp"
 
-# Case 6: an exact duplicate is rejected. A hook registered twice (once by a plugin,
-# once in settings.json) fires twice per edit and doubles every count, corrupting the
-# metric /reflect reports. Identical second + rule + file + detail is that duplicate.
 tmp=$(mktemp -d); tmp=$(cd "$tmp" && pwd -P)
+frozen_clock=$(mktemp -d)
+printf '#!/bin/sh\necho 2026-01-01T00:00:00Z\n' > "$frozen_clock/date"
+chmod +x "$frozen_clock/date"
 mkdir -p "$tmp/.git"
-"$LOG" file-size warn "$tmp/a.ts" "240 lines" >/dev/null
-"$LOG" file-size warn "$tmp/a.ts" "240 lines" >/dev/null
+PATH="$frozen_clock:$PATH" "$LOG" file-size warn "$tmp/a.ts" "240 lines" >/dev/null
+PATH="$frozen_clock:$PATH" "$LOG" file-size warn "$tmp/a.ts" "240 lines" >/dev/null
 lines=$(wc -l < "$tmp/.harness/ledger.jsonl" | tr -d ' ')
-assert_eq 1 "$lines" "exact duplicate append rejected"
-# ...but a genuinely different event still appends.
-"$LOG" file-size warn "$tmp/a.ts" "241 lines" >/dev/null
+assert_eq 1 "$lines" "exact duplicate append within one second rejected"
+PATH="$frozen_clock:$PATH" "$LOG" file-size warn "$tmp/a.ts" "241 lines" >/dev/null
 lines=$(wc -l < "$tmp/.harness/ledger.jsonl" | tr -d ' ')
 assert_eq 2 "$lines" "a differing event still appends"
-rm -rf "$tmp"
+rm -rf "$tmp" "$frozen_clock"
 
 exit $ASSERT_FAILED

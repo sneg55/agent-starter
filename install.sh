@@ -6,8 +6,9 @@ usage() {
   cat <<'EOF'
 Idempotent installer: copies the agent-starter hooks into <claude-dir>/hooks and
 merges their wiring into <claude-dir>/settings.json with jq. Safe to re-run:
-existing entries are preserved, and a hook is added only if its exact command
-string is not already present.
+unrelated entries are preserved, and each managed hook is replaced in place so an
+older wiring of the same script (unquoted paths, the three separate post-edit
+entries, /loop review on UserPromptSubmit) is upgraded rather than duplicated.
 
 Usage: ./install.sh [--claude-dir DIR] [--with-read-guard]
                     [--with-comment-guard] [--with-em-dash-guard]
@@ -15,8 +16,11 @@ Usage: ./install.sh [--claude-dir DIR] [--with-read-guard]
 
   --claude-dir DIR       target Claude config dir (default: ~/.claude)
   --with-read-guard      also wire track-reads + require-read-before-edit.
-                         Recent Claude Code versions enforce read-before-edit
-                         natively, so this pair is off by default.
+                         track-reads also records @-mentioned files from each
+                         prompt (UserPromptSubmit), since no tool call fires for
+                         them. Recent Claude Code versions enforce
+                         read-before-edit natively, so this pair is off by
+                         default.
   --with-comment-guard   also wire check-new-comments, which blocks any edit
                          that adds a comment or docstring. Off by default: it
                          is a house style, not a correctness rule.
@@ -69,15 +73,10 @@ if [ -f "$REPO/VERSION" ]; then
   cp "$REPO/VERSION" "$HOOKS_DST/.agent-starter-version"
 fi
 
-# Use ~ in the wired commands when installing to the default location so the
-# entries match the documented snippets; absolute paths otherwise.
 if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then
-  # shellcheck disable=SC2088  # literal ~ wanted: Claude Code expands it at hook run time
-  H='~/.claude/hooks'
-  H_INSIDE_DOUBLE_QUOTES='$HOME/.claude/hooks'
+  HQ='$HOME/.claude/hooks'
 else
-  H="$HOOKS_DST"
-  H_INSIDE_DOUBLE_QUOTES="$HOOKS_DST"
+  HQ="$HOOKS_DST"
 fi
 
 SETTINGS="$CLAUDE_DIR/settings.json"
@@ -90,42 +89,52 @@ if ! jq -e . "$SETTINGS" >/dev/null 2>&1; then
 fi
 
 TMP=$(mktemp)
-jq --arg h "$H" --arg pyh "$H_INSIDE_DOUBLE_QUOTES" --argjson guard "$READ_GUARD" \
+jq --arg h "$HQ" --argjson guard "$READ_GUARD" \
    --argjson comments "$COMMENT_GUARD" --argjson emdash "$EM_DASH_GUARD" \
    --argjson depvuln "$DEP_VULN_GATE" --argjson nudge "$CLAUDE_MD_NUDGE" '
-  def entry($matcher; $cmd; $t; $msg):
-    {matcher: $matcher, hooks: [{type: "command", command: $cmd, timeout: $t, statusMessage: $msg}]};
-  def has_cmd($event; $cmd):
-    ([ (.hooks[$event] // [])[] | (.hooks // [])[] | .command? ] | index($cmd)) != null;
-  def add($event; $e):
-    if has_cmd($event; $e.hooks[0].command) then .
-    else .hooks[$event] = ((.hooks[$event] // []) + [$e]) end;
+  def sh($name): "\"" + $h + "/" + $name + "\"";
+  def py($name; $rest): "python3 \"" + $h + "/" + $name + "\"" + $rest;
+  def hook($cmd; $t; $msg): {type: "command", command: $cmd, timeout: $t, statusMessage: $msg};
+  def entry($matcher; $handler): {matcher: $matcher, hooks: [$handler]};
+  def bare($handler): {hooks: [$handler]};
+  def drop($event; $name):
+    if .hooks[$event] then
+      .hooks[$event] |= (map(.hooks |= ((. // []) | map(select(((.command? // "") | test("/hooks/" + $name + "(\"| |$)")) | not))))
+                         | map(select((.hooks | length) > 0)))
+      | if (.hooks[$event] | length) == 0 then del(.hooks[$event]) else . end
+    else . end;
+  def put($event; $name; $e):
+    drop($event; $name)
+    | .hooks[$event] = ((.hooks[$event] // []) + [$e]);
 
   .hooks = (.hooks // {})
-  | add("PostToolUse"; entry("Write|Edit"; $h + "/check-file-size.sh"; 5; "Checking file size..."))
-  | add("PostToolUse"; entry("Write|Edit"; $h + "/lint-on-edit.sh"; 30; "Linting..."))
-  | add("PostToolUse"; entry("Write|Edit"; $h + "/check-silent-errors.sh"; 5; "Checking error handling..."))
-  | add("PreToolUse";  entry("Bash"; $h + "/block-dangerous-commands.sh"; 3; "Checking command safety..."))
-  | add("PreToolUse";  entry("Bash"; "python3 \"" + $pyh + "/rm-scope-guard.py\""; 5; "Checking rm scope..."))
-  | add("SessionStart"; {hooks: [{type: "command", command: ($h + "/check-codebase-health.sh ."), timeout: 15, statusMessage: "Checking codebase health..."}]})
-  | add("SessionStart"; {hooks: [{type: "command", command: ($h + "/worktree-session-prompt.sh"), timeout: 5, statusMessage: "Checking worktree..."}]})
-  | add("Stop"; {hooks: [{type: "command", command: ($h + "/worktree-exit-offer.sh"), timeout: 5}]})
-  | add("UserPromptSubmit"; {hooks: [{type: "command", command: ($h + "/suggest-loop-improvements.sh"), timeout: 10, statusMessage: "Reviewing loop instructions..."}]})
+  | drop("PostToolUse"; "check-file-size.sh")
+  | drop("PostToolUse"; "lint-on-edit.sh")
+  | drop("PostToolUse"; "check-silent-errors.sh")
+  | drop("UserPromptSubmit"; "suggest-loop-improvements.sh")
+  | put("PostToolUse"; "post-edit.sh"; entry("Write|Edit"; hook(sh("post-edit.sh"); 40; "Checking edit...")))
+  | put("PreToolUse"; "block-dangerous-commands.sh"; entry("Bash|PowerShell"; hook(sh("block-dangerous-commands.sh"); 3; "Checking command safety...") + {onFailure: "block"}))
+  | put("PreToolUse"; "rm-scope-guard.py"; entry("Bash|PowerShell"; hook(py("rm-scope-guard.py"; ""); 5; "Checking delete scope...") + {onFailure: "block"}))
+  | put("SessionStart"; "check-codebase-health.sh"; entry("startup"; hook(sh("check-codebase-health.sh") + " ."; 15; "Checking codebase health...")))
+  | put("SessionStart"; "worktree-session-prompt.sh"; bare(hook(sh("worktree-session-prompt.sh"); 5; "Checking worktree...")))
+  | put("Stop"; "worktree-exit-offer.sh"; bare({type: "command", command: sh("worktree-exit-offer.sh"), timeout: 5}))
+  | put("UserPromptExpansion"; "suggest-loop-improvements.sh"; entry("loop"; hook(sh("suggest-loop-improvements.sh"); 10; "Reviewing loop instructions...")))
   | (if $guard == 1 then
-       add("PostToolUse"; entry("Read"; $h + "/track-reads.sh"; 3; "Tracking reads..."))
-     | add("PreToolUse";  entry("Edit|Write"; $h + "/require-read-before-edit.sh"; 3; "Checking read log..."))
+       put("PostToolUse"; "track-reads.sh"; entry("Read"; hook(sh("track-reads.sh"); 3; "Tracking reads...")))
+     | put("UserPromptSubmit"; "track-reads.sh"; bare(hook(sh("track-reads.sh"); 3; "Tracking @ mentions...")))
+     | put("PreToolUse"; "require-read-before-edit.sh"; entry("Edit|Write"; hook(sh("require-read-before-edit.sh"); 3; "Checking read log...")))
      else . end)
   | (if $comments == 1 then
-       add("PreToolUse"; entry("Write|Edit|MultiEdit"; "python3 \"" + $pyh + "/check-new-comments.py\""; 10; "Checking for new comments..."))
+       put("PreToolUse"; "check-new-comments.py"; entry("Write|Edit|MultiEdit"; hook(py("check-new-comments.py"; ""); 10; "Checking for new comments...")))
      else . end)
   | (if $emdash == 1 then
-       add("PostToolUse"; entry("Write|Edit"; "python3 \"" + $pyh + "/check-em-dash.py\""; 10; "Checking for em dashes..."))
+       put("PostToolUse"; "check-em-dash.py"; entry("Write|Edit"; hook(py("check-em-dash.py"; ""); 10; "Checking for em dashes...")))
      else . end)
   | (if $depvuln == 1 then
-       add("PreToolUse"; entry("Bash"; "python3 \"" + $pyh + "/dep-vuln-scan.py\" --hook"; 90; "Checking dependencies for known vulns..."))
+       put("PreToolUse"; "dep-vuln-scan.py"; entry("Bash"; hook(py("dep-vuln-scan.py"; " --hook"); 90; "Checking dependencies for known vulns...")))
      else . end)
   | (if $nudge == 1 then
-       add("Stop"; {hooks: [{type: "command", command: ($h + "/suggest-claude-md-update.sh"), timeout: 10}]})
+       put("Stop"; "suggest-claude-md-update.sh"; bare({type: "command", command: sh("suggest-claude-md-update.sh"), timeout: 10}))
      else . end)
 ' "$SETTINGS" > "$TMP"
 mv "$TMP" "$SETTINGS"

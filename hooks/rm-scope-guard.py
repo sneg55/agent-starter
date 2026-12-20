@@ -6,7 +6,8 @@ import shlex
 import subprocess
 import sys
 
-SEPARATORS = {";", "&", "&&", "|", "||", "\n"}
+SEPARATOR_CHARS = set(";&|\n")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_][\w.-]*))")
 REDIRECTIONS = {">", ">>", "<", "<<", "<<<", "&>", ">&", "2>", "2>>", "1>", "1>>"}
 WRAPPERS = {"sudo", "command", "env", "builtin", "exec", "time", "nice", "ionice", "doas"}
 RM_NAMES = {"rm", "\\rm", "/bin/rm", "/usr/bin/rm"}
@@ -29,13 +30,77 @@ def log_event(target, detail):
         return
 
 
+def heredoc_body_end(command, position, pending):
+    for strip_tabs, delimiter in pending:
+        while True:
+            if position > len(command):
+                return None
+            line_end = command.find("\n", position)
+            line = command[position:] if line_end == -1 else command[position:line_end]
+            following = len(command) + 1 if line_end == -1 else line_end + 1
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                position = following
+                break
+            if line_end == -1:
+                return None
+            position = following
+    return min(position, len(command))
+
+
+def strip_heredoc_bodies(command):
+    kept = []
+    pending = []
+    quote = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "\\" and quote != "'":
+            kept.append(command[index : index + 2])
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif command.startswith("<<<", index):
+            kept.append("<<<")
+            index += 3
+            continue
+        elif command.startswith("<<", index):
+            match = HEREDOC_START.match(command, index)
+            if match:
+                delimiter = next(group for group in match.groups()[1:] if group is not None)
+                pending.append((match.group(1) == "-", delimiter))
+                kept.append(match.group(0))
+                index = match.end()
+                continue
+        elif char == "\n" and pending:
+            body_end = heredoc_body_end(command, index + 1, pending)
+            if body_end is None:
+                return command
+            kept.append("\n")
+            index = body_end
+            pending = []
+            continue
+        kept.append(char)
+        index += 1
+    return command if pending else "".join(kept)
+
+
+def is_separator(token):
+    return bool(token) and set(token) <= SEPARATOR_CHARS
+
+
 def tokenize(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    command = command.replace("\\\n", " ")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     try:
         return list(lexer)
     except ValueError:
-        return command.split()
+        return re.findall(r"\n|[^\s]+", command)
 
 
 def strip_redirections(tokens):
@@ -79,7 +144,7 @@ def next_directory(segment, cwd):
 def rm_invocations(command, cwd):
     segment = []
     for token in tokenize(command) + [";"]:
-        if token in SEPARATORS:
+        if is_separator(token):
             clean = strip_redirections(segment)
             arguments = rm_arguments(clean)
             if arguments is not None:
@@ -90,7 +155,48 @@ def rm_invocations(command, cwd):
         segment.append(token)
 
 
-def escapes(argument, resolve_dir, boundary):
+def git_output(directory, *arguments):
+    try:
+        result = subprocess.run(
+            ["git", "-C", directory, *arguments],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def common_git_dir(directory):
+    path = git_output(directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(path) if path else None
+
+
+def worktree_root(directory):
+    path = git_output(directory, "rev-parse", "--show-toplevel")
+    return os.path.realpath(path) if path else None
+
+
+def boundaries_for(project_dir, cwd):
+    if not project_dir:
+        return [cwd]
+    found = [project_dir]
+    project_common = common_git_dir(project_dir)
+    cwd_root = worktree_root(cwd) if os.path.isdir(cwd) else None
+    if project_common and cwd_root and common_git_dir(cwd_root) == project_common:
+        found.append(cwd_root)
+    return found
+
+
+def inside(target, boundary):
+    return target == boundary or target.startswith(boundary + os.sep)
+
+
+def escapes(argument, resolve_dir, boundaries):
     expanded = os.path.expanduser(argument)
     for form in ("${HOME}", "$HOME"):
         expanded = expanded.replace(form, os.path.expanduser("~"))
@@ -101,9 +207,7 @@ def escapes(argument, resolve_dir, boundary):
     else:
         target = os.path.join(resolve_dir, expanded)
     target = os.path.realpath(target)
-    if target == boundary:
-        return False
-    return not target.startswith(boundary + os.sep)
+    return not any(inside(target, boundary) for boundary in boundaries)
 
 
 def main():
@@ -114,21 +218,23 @@ def main():
     except (json.JSONDecodeError, ValueError):
         return 0
 
-    command = (payload.get("tool_input", {}) or {}).get("command", "") or ""
+    command = strip_heredoc_bodies((payload.get("tool_input", {}) or {}).get("command", "") or "")
     if not command or not RM_PATTERN.search(command):
         return 0
 
-    boundary = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    boundary = os.path.realpath(boundary)
+    cwd = os.path.realpath(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+    project_dir = os.path.realpath(project_dir) if project_dir else None
+    boundaries = boundaries_for(project_dir, cwd)
 
     saw_rm = False
     escaping = []
-    for arguments, resolve_dir in rm_invocations(command, boundary):
+    for arguments, resolve_dir in rm_invocations(command, cwd):
         saw_rm = True
         for argument in arguments:
             if argument == "--" or argument.startswith("-"):
                 continue
-            if escapes(argument, resolve_dir, boundary):
+            if escapes(argument, resolve_dir, boundaries):
                 escaping.append(argument)
 
     if not saw_rm or not escaping:
@@ -136,7 +242,7 @@ def main():
 
     log_event(escaping[0], f"{len(escaping)} target(s) outside cwd")
     print(
-        f"Blocked: rm target outside the working directory ({boundary}).",
+        f"Blocked: rm target outside the project ({', '.join(boundaries)}).",
         file=sys.stderr,
     )
     for argument in escaping[:MAX_REPORTED]:
@@ -146,8 +252,8 @@ def main():
     print(
         "\nDeleting outside the project is unrecoverable and is almost never what the task "
         "asked for. Move the path into a project-local .trash/ directory instead, re-run the "
-        "rm from a shell outside Claude, or set CLAUDE_ALLOW_DANGEROUS=1 for a session that "
-        "genuinely needs it.",
+        "rm from a shell outside Claude, or have the developer launch claude with CLAUDE_ALLOW_DANGEROUS=1 for a "
+        "session that genuinely needs it.",
         file=sys.stderr,
     )
     return 2

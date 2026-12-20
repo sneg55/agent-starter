@@ -51,15 +51,37 @@ check README.md "eslint.shadcn.mjs" "README lists the shadcn fragment"
 
 check "skills/test-audit/SKILL.md" "find-test-only-exports.py" "test-audit points at its finder"
 check "skills/test-audit/SKILL.md" "ledger-template.md" "test-audit points at its ledger template"
-check "skills/new-project/SKILL.md" "reflect test-audit; do" "new-project installs test-audit"
-check AGENT.md "reflect test-audit; do" "AGENT.md installs test-audit"
-check "skills/adopt-project/SKILL.md" "reflect,test-audit}" "adopt-project checks for test-audit"
-check ADOPT.md "reflect,test-audit}" "ADOPT.md checks for test-audit"
+check "skills/new-project/SKILL.md" "reflect test-audit product-critic subagent-dispatch; do" "new-project installs test-audit"
+check AGENT.md "reflect test-audit product-critic subagent-dispatch; do" "AGENT.md installs test-audit"
+check "skills/adopt-project/SKILL.md" "test-audit,product-critic,subagent-dispatch}" "adopt-project checks for test-audit"
+check ADOPT.md "test-audit,product-critic,subagent-dispatch}" "ADOPT.md checks for test-audit"
 check "skills/adopt-project/SKILL.md" "Never run it on the adoption branch" "adopt-project keeps the audit off the adoption branch"
 check ADOPT.md "Never run it on the adoption branch" "ADOPT.md keeps the audit off the adoption branch"
 check "skills/adopt-project/SKILL.md" "test-audit authoring gate" "adopt-project writes the authoring gate rule"
 check ADOPT.md "test-audit authoring gate" "ADOPT.md writes the authoring gate rule"
 check "skills/new-project/SKILL.md" "test-audit authoring gate" "new-project writes the authoring gate rule"
 check README.md "/test-audit" "README lists test-audit"
+
+for skill in "$ROOT"/skills/*/SKILL.md; do
+  if grep -q "^user_invocable:" "$skill"; then
+    ASSERT_FAILED=1; echo "  user_invocable is not a frontmatter key: $skill"
+  fi
+done
+for skill in commit commit-push-pr new-project adopt-project dep-vuln-update; do
+  check "skills/$skill/SKILL.md" "^disable-model-invocation: true" "$skill is user-triggered only"
+done
+for agent in code-reviewer test-auditor; do
+  check "agents/$agent.md" "^tools: Read, Grep, Glob, Bash" "$agent agent is read-only"
+  check "agents/$agent.md" "^model: " "$agent agent sets a model"
+done
+check "skills/test-audit/SKILL.md" "test-auditor" "test-audit uses the test-auditor agent"
+check "skills/new-project/SKILL.md" "paths:" "new-project scopes starter-patterns by path"
+check "skills/adopt-project/SKILL.md" "paths:" "adopt-project scopes starter-patterns by path"
+check ADOPT.md "paths:" "ADOPT.md scopes starter-patterns by path"
+check "skills/new-project/SKILL.md" "worktreeinclude" "new-project writes .worktreeinclude"
+check "skills/adopt-project/SKILL.md" "@AGENTS.md" "adopt-project imports AGENTS.md"
+if [ -e "$ROOT/skills/simplify" ]; then
+  ASSERT_FAILED=1; echo "  skills/simplify still ships; use the built-in /simplify"
+fi
 
 exit $ASSERT_FAILED

@@ -1,43 +1,32 @@
 ---
 name: commit-push-pr
-description: Full git workflow - creates branch, commits, pushes, and creates or updates a PR with summary and test plan.
-user_invocable: true
-allowed-tools:
-  - Bash(git checkout --branch:*)
-  - Bash(git checkout -b:*)
-  - Bash(git add:*)
-  - Bash(git status:*)
-  - Bash(git push:*)
-  - Bash(git commit:*)
-  - Bash(gh pr create:*)
-  - Bash(gh pr edit:*)
-  - Bash(gh pr view:*)
-  - Bash(gh pr merge:*)
+description: Create a branch, commit, push, and open or update a pull request with a summary and test plan. Use when the user types /commit-push-pr or asks to ship the current work as a PR.
+disable-model-invocation: true
+allowed-tools: Bash(git checkout -b *) Bash(git add *) Bash(git status *) Bash(git commit *) Bash(git push -u origin HEAD) Bash(git diff *) Bash(git branch *) Bash(git log *) Bash(gh pr create *) Bash(gh pr edit *) Bash(gh pr view *)
 ---
 
 # Commit, Push, and Open PR
 
 ## Context
 
-Gather this context first:
-- `git status`
-- `git diff HEAD`
-- `git branch --show-current`
-- `git diff main...HEAD` (or default branch)
-- `gh pr view --json number 2>/dev/null || true`
+- Status: !`git status --short --branch`
+- Uncommitted diff: !`git diff HEAD || true`
+- Current branch: !`git branch --show-current`
+- Commits on this branch versus main: !`git log --oneline main..HEAD || true`
+- Existing PR: !`gh pr view --json number,url || true`
 
 ## Git Safety Protocol
 
-- NEVER update the git config
-- NEVER run destructive/irreversible git commands (like push --force, hard reset, etc) unless the user explicitly requests them
-- NEVER skip hooks (--no-verify, --no-gpg-sign, etc) unless the user explicitly requests it
-- NEVER run force push to main/master, warn the user if they request it
-- Do not commit files that likely contain secrets (.env, credentials.json, etc)
-- Never use git commands with the -i flag (like git rebase -i or git add -i) since they require interactive input which is not supported
+- Never update the git config.
+- Never run destructive or irreversible git commands (push --force, hard reset, etc) unless the user explicitly requests them.
+- Never skip hooks (--no-verify, --no-gpg-sign, etc) unless the user explicitly requests it.
+- Never force push to main or master. Warn the user if they request it.
+- Do not commit files that likely contain secrets (.env, credentials.json, etc).
+- Never use git commands with the -i flag (like git rebase -i or git add -i) since they require interactive input which is not supported.
 
 ## Task
 
-Analyze ALL changes that will be included in the pull request - look at ALL commits from `git diff main...HEAD`, not just the latest commit.
+Analyze all changes that will be included in the pull request: look at every commit on the branch versus the default branch (`git diff main...HEAD`, or the repo's default branch), not just the latest commit.
 
 Based on the changes:
 
@@ -65,9 +54,9 @@ git push -u origin HEAD
 ```
 
 ### 4. Create or update PR
-Check if a PR already exists (from the `gh pr view` output above).
+Check whether a PR already exists (from the `gh pr view` output above).
 
-**If PR exists** - update it:
+**If PR exists**, update it:
 ```
 gh pr edit --title "Short title" --body "$(cat <<'EOF'
 ## Summary
@@ -80,7 +69,7 @@ EOF
 )"
 ```
 
-**If no PR** - create one:
+**If no PR**, create one:
 ```
 gh pr create --title "Short, descriptive title" --body "$(cat <<'EOF'
 ## Summary
@@ -95,8 +84,8 @@ EOF
 
 **Rules:**
 - Keep PR titles under 70 characters. Use the body for details.
-- Summary should be 1-3 bullet points covering WHAT changed and WHY
-- Test plan should be a checklist of verification steps
+- Summary should be 1-3 bullet points covering what changed and why.
+- Test plan should be a checklist of verification steps.
 
 ### 5. Return the PR URL
 

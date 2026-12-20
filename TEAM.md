@@ -16,11 +16,13 @@ touch anything:
 | Travels with the repo (commit once → everyone gets it on pull) | Per-machine (each dev installs; does **not** travel) |
 | --- | --- |
 | `CLAUDE.md` additions | hook **scripts** (if installed via `install.sh` → `~/.claude/hooks/`) |
-| `.claude/rules/starter-patterns.md` | skills (`~/.claude/skills/`) |
+| `.claude/rules/starter-patterns.md` | user-level skills and agents (`~/.claude/skills/`, `~/.claude/agents/`) |
 | hook **wiring** in `.claude/settings.json` | plugins (install into `~/.claude`, trust-gated) |
 | **vendored** hook scripts in `.claude/hooks/` | |
 | lint configs (`ruff.toml`, ESLint, `biome.jsonc`) | |
 | `.harness/reflections/` (ledger stays gitignored) | |
+| project skills in `.claude/skills/` | |
+| project subagents in `.claude/agents/` | |
 
 The single biggest decision is **hooks**: ship them per-machine (lighter, stays
 in sync with upstream, but every dev must run `install.sh` and they fire in
@@ -41,6 +43,7 @@ Instead:
    ```bash
    mkdir -p .claude/hooks/lib
    cp <repo-path>/hooks/*.sh        .claude/hooks/
+   cp <repo-path>/hooks/*.py        .claude/hooks/
    cp <repo-path>/hooks/lib/*.sh    .claude/hooks/lib/
    cp <repo-path>/VERSION           .claude/hooks/.agent-starter-version
    chmod +x .claude/hooks/*.sh .claude/hooks/lib/*.sh
@@ -56,16 +59,28 @@ Instead:
    {
      "hooks": {
        "PostToolUse": [
-         { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/check-file-size.sh",     "timeout": 5,  "statusMessage": "Checking file size..." }] },
-         { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/lint-on-edit.sh",        "timeout": 30, "statusMessage": "Linting..." }] },
-         { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/check-silent-errors.sh", "timeout": 5,  "statusMessage": "Checking error handling..." }] }
+         { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/post-edit.sh", "timeout": 40, "statusMessage": "Checking edit..." }] }
        ],
-       "PreToolUse":  [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/block-dangerous-commands.sh", "timeout": 3, "statusMessage": "Checking command safety..." }] }],
-       "SessionStart":[{ "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/check-codebase-health.sh .", "timeout": 15, "statusMessage": "Checking codebase health..." }] }],
-       "UserPromptSubmit":[{ "hooks": [{ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/suggest-loop-improvements.sh", "timeout": 10, "statusMessage": "Reviewing loop instructions..." }] }]
+       "PreToolUse": [
+         { "matcher": "Bash|PowerShell", "hooks": [
+           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-dangerous-commands.sh", "timeout": 3, "onFailure": "block", "statusMessage": "Checking command safety..." },
+           { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/rm-scope-guard.py", "timeout": 3, "onFailure": "block", "statusMessage": "Checking delete scope..." }
+         ] }
+       ],
+       "SessionStart": [{ "matcher": "startup", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check-codebase-health.sh .", "timeout": 15, "statusMessage": "Checking codebase health..." }] }],
+       "UserPromptExpansion": [{ "matcher": "loop", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/suggest-loop-improvements.sh", "timeout": 10, "statusMessage": "Reviewing loop instructions..." }] }]
      }
    }
    ```
+   \"$CLAUDE_PROJECT_DIR\"uote `"$CLAUDE_PROJECT_DIR"` inside the command string so a checkout path with
+   spaces still works. `post-edit.sh` is the single PostToolUse entry: it runs the
+   lint, file-size and silent-error checks in sequence on the same payload. A
+   PostToolUse exit 2 flags the write to Claude (the edit already happened); it does
+   not undo it. `"onFailure": "block"` on the PreToolUse guards means a guard that
+   crashes, times out or has a wrong path stops the call instead of letting it
+   through (Claude Code v2.1.295 or later). The worktree prompt and exit-offer hooks
+   (`worktree-session-prompt.sh` on `SessionStart`, `worktree-exit-offer.sh` on
+   `Stop`) are optional for a team and can be wired the same way.
 3. The wired hooks are portable as-is - they read the tool payload as JSON on
    stdin (the contract Claude Code uses) and `lib/log-event.sh` finds the project
    root by walking up. (The `$HOME` references in `block-dangerous-commands.sh`
@@ -89,10 +104,12 @@ Replace it with an ignore-contents-then-re-include block:
 .claude/*
 !.claude/hooks/
 !.claude/rules/
+!.claude/skills/
+!.claude/agents/
 !.claude/settings.json
 ```
 
-This shares hooks/rules/settings while keeping `.claude/worktrees/` and
+This shares hooks/rules/skills/agents/settings while keeping `.claude/worktrees/` and
 `.claude/settings.local.json` personal. Verify with `git check-ignore`.
 
 ## The ledger in a monorepo
@@ -134,10 +151,12 @@ rules (which need project-service setup and a separate noise pass) entirely.
 
 A plugin **cannot be hard-required from a repo.** It installs into each dev's
 `~/.claude`, gated by Claude Code's folder-trust prompt, and a committed
-`enabledPlugins` entry for a plugin the dev hasn't installed is a **silent
-no-op** - no warning, no auto-install. There's also no reliable signal a hook
-could check to detect whether a plugin is active, and no commit-time trace, so
-neither hooks nor CI can enforce it.
+`enabledPlugins` entry for a plugin the dev hasn't installed does not load it
+and does not install it. The `/plugin` **Errors** tab shows a line ending
+"isn't installed here" once the marketplace is on the machine, but nothing blocks
+the session. There's also no reliable signal a hook could check to detect
+whether a plugin is active, and no commit-time trace, so neither hooks nor CI
+can enforce it.
 
 The strongest repo-level lever is **default-on + install prompt + docs**. Commit
 to `.claude/settings.json`:
@@ -153,9 +172,17 @@ to `.claude/settings.json`:
 }
 ```
 
-`extraKnownMarketplaces` makes Claude Code **prompt teammates to install** the
-marketplace+plugin when they trust the repo folder; `enabledPlugins` turns it on
-once installed. True enforcement only exists via org-admin **managed settings**,
+`extraKnownMarketplaces` only **registers the marketplace** for teammates who
+trust the repo folder; it does not install anything. `enabledPlugins` marks the
+plugin on but does not install it either. Each teammate installs it once per
+clone from the project:
+
+```bash
+claude plugin install superpowers@claude-plugins-official --scope project
+```
+
+then runs `/reload-plugins` or starts a new session (`--scope user` covers all
+their projects). True enforcement only exists via org-admin **managed settings**,
 which is not a repo-level mechanism - so the actual "requirement" lives in your
 onboarding doc.
 
@@ -165,12 +192,12 @@ Vendoring means near-zero setup, but document the rest so a new teammate knows
 what to expect. A `docs/agent-tooling-onboarding.md` (linked from `CLAUDE.md`)
 should cover:
 
-- **Prerequisites:** Claude Code; `jq` (the hooks shell out to it - without it
-  they silently no-op); the plugin(s) you default on.
-- **What runs automatically:** the hooks (and what each blocks/warns on), the
+- **Prerequisites:** Claude Code; `jq` (the hooks shell out to it; check with
+  `command -v jq`); the plugin(s) you default on.
+- **What runs automatically:** the hooks (and what each blocks, flags or warns on), the
   apply-on-touch rules, the lint configs - all from `git pull`, no install.
 - **The one manual step:** install the plugin (accept the marketplace prompt on
-  folder-trust, or `claude plugin install <id>`), and how to verify it loaded.
+  folder-trust, or `claude plugin install <name>@<marketplace> --scope project`), and how to verify it loaded.
 - **The `/reflect` loop:** the ledger is gitignored; reflections are committed.
 
 ## Roll it out as a reviewed PR/MR

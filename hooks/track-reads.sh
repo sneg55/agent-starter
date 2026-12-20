@@ -1,25 +1,45 @@
 #!/bin/bash
-# Claude Code hook: log every Read to a session-scoped file so
-# require-read-before-edit.sh can verify a read happened before an edit.
-# PostToolUse on Read - always exit 0 (this hook never blocks).
-#
-# Install: copy to ~/.claude/hooks/, chmod +x, wire in settings.json (see README).
-
 set -u
 
 . "$(dirname "$0")/lib/hook-input.sh"
 hook_input_init "${1:-}"
-FILE_PATH=$(hook_input_file)
-[ -z "$FILE_PATH" ] && exit 0
 
 SESSION_DIR="${CLAUDE_SESSION_DIR:-$HOME/.claude/session}"
-mkdir -p "$SESSION_DIR"
 READ_LOG="$SESSION_DIR/read-files.txt"
 
-ABS_PATH=$(cd "$(dirname "$FILE_PATH")" 2>/dev/null && echo "$(pwd)/$(basename "$FILE_PATH")")
-[ -z "$ABS_PATH" ] && ABS_PATH="$FILE_PATH"
+record() {
+  local abs
+  abs=$(cd "$(dirname "$1")" 2>/dev/null && echo "$(pwd)/$(basename "$1")")
+  [ -z "$abs" ] && abs="$1"
+  mkdir -p "$SESSION_DIR"
+  grep -Fxq "$abs" "$READ_LOG" 2>/dev/null || echo "$abs" >> "$READ_LOG"
+}
 
-# Append if not already present. Keep the log small.
-grep -Fxq "$ABS_PATH" "$READ_LOG" 2>/dev/null || echo "$ABS_PATH" >> "$READ_LOG"
+PROMPT=""
+[ -z "$HOOK_BARE" ] && PROMPT=$(hook_input_field '.prompt')
 
+if [ -n "$PROMPT" ]; then
+  BASE_DIR=$(hook_input_field '.cwd')
+  BASE_DIR="${BASE_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+  for token in $(printf '%s' "$PROMPT" | grep -oE '@[^[:space:]]+'); do
+    mention="${token#@}"
+    while :; do
+      case "$mention" in
+        *[.,\;:\!\?\)\]\"\'\`]) mention="${mention%?}" ;;
+        *) break ;;
+      esac
+    done
+    [ -z "$mention" ] && continue
+    case "$mention" in
+      /*) candidate="$mention" ;;
+      *) candidate="$BASE_DIR/$mention" ;;
+    esac
+    [ -f "$candidate" ] && record "$candidate"
+  done
+  exit 0
+fi
+
+FILE_PATH=$(hook_input_file)
+[ -z "$FILE_PATH" ] && exit 0
+record "$FILE_PATH"
 exit 0

@@ -70,8 +70,9 @@ Blocked dangerous command:
 
 Why: $REASON.
 
-If this is genuinely intended, ask the developer to run it themselves, or
-re-run with CLAUDE_ALLOW_DANGEROUS=1 after they approve.
+If this is genuinely intended, ask the developer to run it themselves. To disable this guard, the developer must
+launch claude with CLAUDE_ALLOW_DANGEROUS=1 in its environment. Setting it inside
+a command Claude runs has no effect, because hooks inherit Claude Code's environment.
 EOF
   # Ledger gets the reason code plus the command's SHAPE, never the command.
   # The blocked command is the one most likely to be carrying a token, a signed

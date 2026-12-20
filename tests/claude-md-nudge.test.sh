@@ -15,7 +15,7 @@ git init -q "$REPO"
 stop() {
   jq -nc --arg s "$1" --arg c "$REPO" --argjson a "${2:-false}" \
     '{session_id:$s,cwd:$c,hook_event_name:"Stop",stop_hook_active:$a}' \
-    | env -u CLAUDE_PROJECT_DIR CLAUDE_SESSION_DIR="$STATE" bash "$HOOK"
+    | env CLAUDE_PROJECT_DIR="$WORK/original-tree" CLAUDE_SESSION_DIR="$STATE" bash "$HOOK"
 }
 event() {
   mkdir -p "$REPO/.harness"

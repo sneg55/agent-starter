@@ -1,13 +1,8 @@
 ---
 name: new-project
-description: Full project bootstrap - interviews the developer (name, description, stack, components), then scaffolds directory structure, CLAUDE.md, config files, hooks, skills, and first commit.
-user_invocable: true
-allowed-tools:
-- Read
-- Write
-- Edit
-- Bash
-- Glob
+description: Bootstrap a new project from scratch. Interviews the developer (name, description, stack, components), then scaffolds the directory structure, CLAUDE.md, config files, hooks, skills, and first commit. Use when starting a new project or repo from nothing; for an existing codebase use adopt-project.
+disable-model-invocation: true
+allowed-tools: Read Write Edit Bash Glob
 ---
 
 # New Project Bootstrap
@@ -20,18 +15,27 @@ For existing projects, use `/adopt-project` instead.
 
 ## Phase 0: Detect what's already installed
 
-Hooks and skills install **system-wide** under `~/.claude/`, so they're shared
-across every project. Detect them first and never ask about components that are
-already present. Run:
+**Starter root:** `${CLAUDE_PLUGIN_ROOT}`. A path here means this skill is running
+as the agent-starter plugin: the plugin already provides every skill and agent, and
+its `hooks/hooks.json` already wires the hooks, so skip the detection below, skip
+Phase 2 steps 5 and 6, and never ask about hooks or skills. A value that starts
+with `$` means the skill was copied into `~/.claude/skills/` instead: ask for the
+repo path in the interview and use it as `<starter-root>` everywhere below. When
+the starter root is a path, `<starter-root>` means that path.
+
+When not running as the plugin, hooks and skills install **system-wide** under
+`~/.claude/`, so they're shared across every project. Detect them first and
+never ask about components that are already present. Run:
 
 ```bash
-# Hooks: install.sh stamps this file with the installed version
 HOOKS_VER=$( [ -f ~/.claude/hooks/.agent-starter-version ] && cat ~/.claude/hooks/.agent-starter-version || echo "" )
 HOOKS_N=$( ls ~/.claude/hooks/*.sh 2>/dev/null | wc -l | tr -d ' ' )
 
-# Skills: the starter skills this bootstrap installs
-for s in commit commit-push-pr simplify remember dream new-project adopt-project reflect test-audit; do
+for s in commit commit-push-pr dep-vuln-update remember dream new-project adopt-project reflect test-audit product-critic subagent-dispatch; do
   [ -d ~/.claude/skills/$s ] && echo "skill:$s present" || echo "skill:$s missing"
+done
+for a in code-reviewer test-auditor; do
+  [ -f ~/.claude/agents/$a.md ] && echo "agent:$a present" || echo "agent:$a missing"
 done
 echo "hooks: version ${HOOKS_VER:-none}, $HOOKS_N scripts"
 ```
@@ -39,7 +43,7 @@ echo "hooks: version ${HOOKS_VER:-none}, $HOOKS_N scripts"
 Interpret the output:
 - **Hooks installed** if `.agent-starter-version` exists (or hook scripts are
   found). Record the stamped version.
-- **Skills installed** per directory listed as `present`.
+- **Skills and agents installed** per entry listed as `present`.
 
 Carry this into the interview and scaffold: only ask about, and only install,
 what's **missing**. If a stamped hooks version is present but older than the
@@ -60,15 +64,17 @@ Ask these questions **one at a time** before taking any action:
      classes, and restyling design-system components via `className`)? yes/no".
      Record the answer; it drives the optional block in Phase 2 step 3. Skip
      the question for non-UI stacks.
-4. **Optional components** - ask **only about what Phase 0 reported as missing**.
-   If hooks and all skills are already installed, skip this question entirely -
-   state what was detected ("Hooks v0.4.4 and all 9 skills already installed
-   system-wide, skipping") and move on. Otherwise offer the missing set:
-   - Hooks (auto-enforce file size limits, lint-on-save, silent-error and dangerous-command blocking, codebase health checks at `~/.claude/hooks/`)
-   - Skills (commit, commit-push-pr, simplify, remember, dream, new-project, adopt-project, reflect, test-audit at `~/.claude/skills/`)
+4. **Optional components** - skip this question entirely when running as the
+   plugin (state "hooks and skills come with the plugin, skipping"). Otherwise
+   ask **only about what Phase 0 reported as missing**; if hooks, all skills, and
+   both agents are already installed, state what was detected ("Hooks v0.4.4 and
+   all 11 skills already installed system-wide, skipping") and move on. Otherwise
+   offer the missing set:
+   - Hooks (post-edit checks for lint, file size and silent errors, dangerous-command and rm-scope guards, codebase health check, worktree prompts, `/loop` instruction review, at `~/.claude/hooks/`)
+   - Skills and agents (commit, commit-push-pr, dep-vuln-update, remember, dream, new-project, adopt-project, reflect, test-audit, product-critic, subagent-dispatch at `~/.claude/skills/`; code-reviewer and test-auditor at `~/.claude/agents/`)
    - Both
    - Neither
-5. **Repo path** - what is the local path to the agent-starter repo? (e.g. `~/code/agent-starter`). Always required: the CLAUDE.md template, foundation templates, and lint configs are all copied from the repo. (Hooks and skills also install from here when selected and not already present.)
+5. **Repo path** - only when not running as the plugin: what is the local path to the agent-starter repo? (e.g. `~/code/agent-starter`). It becomes `<starter-root>`: the CLAUDE.md template, foundation templates, and lint configs are all copied from it. (Hooks and skills also install from here when selected and not already present.)
 
 Do not proceed past this step until you have all answers.
 
@@ -101,7 +107,7 @@ drifts from `templates/CLAUDE.md` (which carries the Memory, Git Safety,
 Implementation Notes, and Self-improvement loop sections):
 
 ```bash
-cp <repo-path>/templates/CLAUDE.md <project-name>/CLAUDE.md
+cp <starter-root>/templates/CLAUDE.md <project-name>/CLAUDE.md
 ```
 
 Then fill in the `## Project-Specific Instructions` section at the bottom:
@@ -110,6 +116,12 @@ Then fill in the `## Project-Specific Instructions` section at the bottom:
 **Project:** <project-name>
 **Description:** <project-description>
 ```
+
+If the project also keeps an `AGENTS.md` for other coding tools, propose putting
+the shared instructions there and making `CLAUDE.md` start with a line
+containing only `@AGENTS.md`, followed by the Claude-specific sections. Claude
+reads `AGENTS.md` on its own only when no `CLAUDE.md` exists, so the import is
+what keeps it loaded.
 
 ### 3. Create config files
 
@@ -148,15 +160,28 @@ CLAUDE.local.md
 <!-- Your personal preferences for this project. Not committed. -->
 ```
 
+**`.worktreeinclude`** at `<project-name>/.worktreeinclude` (copies gitignored files into every worktree Claude Code creates; same syntax as `.gitignore`):
+```
+CLAUDE.local.md
+```
+Add `.env` or other gitignored files the project needs in a fresh worktree.
+
 **`.claude/rules/`** - modular instruction files the agent loads alongside CLAUDE.md. Create the directory and the apply-on-touch pattern index, which is the same file `/adopt-project` writes (Tier 4):
 
 ```bash
 mkdir -p <project-name>/.claude/rules
 ```
 
-Write `<project-name>/.claude/rules/starter-patterns.md`:
+Write `<project-name>/.claude/rules/starter-patterns.md`. The `paths:` frontmatter
+scopes it to source files, so it loads when Claude touches one instead of at
+every session start:
 
 ```markdown
+---
+paths:
+  - "**/*.{ts,tsx,js,jsx,mjs,cjs,py}"
+---
+
 # Starter patterns - apply on touch
 
 Apply these when already editing the relevant code. Never as a bulk refactor.
@@ -183,8 +208,8 @@ Optionally also create topic stubs (`testing.md`, `git-workflow.md`, `code-style
 **Lint configs** - if the stack is TypeScript/JavaScript:
 
 ```bash
-cp <repo-path>/templates/biome.jsonc <project-name>/biome.jsonc
-cp <repo-path>/templates/eslint.config.mjs <project-name>/eslint.config.mjs
+cp <starter-root>/templates/biome.jsonc <project-name>/biome.jsonc
+cp <starter-root>/templates/eslint.config.mjs <project-name>/eslint.config.mjs
 cd <project-name> && npm i -D @biomejs/biome eslint typescript-eslint eslint-plugin-import \
   eslint-plugin-sonarjs eslint-plugin-security eslint-plugin-eslint-comments
 ```
@@ -192,7 +217,7 @@ cd <project-name> && npm i -D @biomejs/biome eslint typescript-eslint eslint-plu
 **Tailwind design-system lint (opt-in, only if the Phase 1 follow-up was yes):**
 
 ```bash
-cp <repo-path>/templates/eslint.shadcn.mjs <project-name>/eslint.shadcn.mjs
+cp <starter-root>/templates/eslint.shadcn.mjs <project-name>/eslint.shadcn.mjs
 cd <project-name> && npm i -D @shadcn/lint
 ```
 
@@ -208,8 +233,8 @@ so shadcn/ui itself is not required.
 If the stack is Python:
 
 ```bash
-cp <repo-path>/templates/ruff.toml <project-name>/ruff.toml
-cp <repo-path>/templates/pyrightconfig.json <project-name>/pyrightconfig.json
+cp <starter-root>/templates/ruff.toml <project-name>/ruff.toml
+cp <starter-root>/templates/pyrightconfig.json <project-name>/pyrightconfig.json
 cd <project-name> && uv add --dev ruff pyright   # or: python -m pip install ruff pyright
 ```
 
@@ -228,25 +253,26 @@ matching stack and adapt import paths to the layout.
 If the stack is TypeScript/JavaScript:
 
 ```bash
-cp <repo-path>/templates/env.ts <project-name>/src/utils/env.ts
-cp <repo-path>/templates/errorIds.ts <project-name>/src/constants/errorIds.ts
-cp <repo-path>/templates/truncate-for-context.ts <project-name>/src/utils/truncate-for-context.ts
+cp <starter-root>/templates/env.ts <project-name>/src/utils/env.ts
+cp <starter-root>/templates/errorIds.ts <project-name>/src/constants/errorIds.ts
+cp <starter-root>/templates/truncate-for-context.ts <project-name>/src/utils/truncate-for-context.ts
 ```
 
 If the stack is Python:
 
 ```bash
-cp <repo-path>/templates/env.py <project-name>/src/utils/env.py
-cp <repo-path>/templates/error_ids.py <project-name>/src/constants/error_ids.py
-cp <repo-path>/templates/truncate_for_context.py <project-name>/src/utils/truncate_for_context.py
+cp <starter-root>/templates/env.py <project-name>/src/utils/env.py
+cp <starter-root>/templates/error_ids.py <project-name>/src/constants/error_ids.py
+cp <starter-root>/templates/truncate_for_context.py <project-name>/src/utils/truncate_for_context.py
 ```
 
 Skip for other stacks (Rust, Go, etc.) - point the developer at the guides above
 to build equivalents.
 
-### 5. Install hooks (if selected and not already installed)
+### 5. Install hooks (not as the plugin; if selected and not already installed)
 
-Skip if Phase 0 detected hooks already installed **and** the stamped version
+Skip when running as the plugin: `hooks/hooks.json` already wires them. Also skip
+if Phase 0 detected hooks already installed **and** the stamped version
 matches the repo `VERSION` - they're system-wide, so they already cover this
 project. If installed but stale, offer to update by re-running the installer
 (it's idempotent). Otherwise run it now.
@@ -257,15 +283,13 @@ with jq. Existing entries are preserved and re-running never duplicates
 anything - do not hand-edit the JSON:
 
 ```bash
-bash <repo-path>/install.sh
+bash <starter-root>/install.sh
 ```
 
 Hook behavior (wired by default):
-- `check-file-size.sh` - runs after every Write/Edit. Blocks (exit 2) files over 300 lines; warns over 200 lines. Skips `.md`, `.json`, `.yaml`. Override per project with `.harness/file-size.conf`.
-- `lint-on-edit.sh` - Biome + ESLint on save for JS/TS; ruff check + format for Python.
-- `check-silent-errors.sh` - blocks writes that introduce swallowed exceptions.
-- `block-dangerous-commands.sh` - blocks force-push, `git reset --hard`, recursive rm on `/`/`~`, before they run.
-- `rm-scope-guard.py` - blocks any `rm` whose targets escape the working directory, and allows the rest. Complements the hook above, which only catches the catastrophic roots.
+- `post-edit.sh` - runs after every Write/Edit and chains three checks on the same payload, in sequence. `lint-on-edit.sh` runs Biome + ESLint on JS/TS and ruff check + format on Python. `check-file-size.sh` warns over 200 lines and flags files over 300 lines (skips `.md`, `.json`, `.yaml`; override per project with `.harness/file-size.conf`). `check-silent-errors.sh` flags writes that introduce swallowed exceptions. The write has already happened by then, so a hit flags the write to Claude to fix; warnings reach Claude as added context.
+- `block-dangerous-commands.sh` - blocks force-push, hard resets, recursive rm on `/`/`~`, before they run.
+- `rm-scope-guard.py` - blocks any `rm` whose targets escape the project directory (or a worktree of the same repo), and allows the rest. Complements the hook above, which only catches the catastrophic roots.
 - `check-codebase-health.sh` - runs at session start. Reports files over 500 lines that need splitting. Silent when healthy.
 - `worktree-session-prompt.sh` - at session start, says whether this is the shared main checkout or a linked worktree, and has Claude ask before editing the shared one. Two agents in one checkout is how a branch flip silently reverts a peer's edits.
 - `worktree-exit-offer.sh` - on Stop, offers to leave the worktree once it is clean and fully pushed, which is the one moment exiting loses nothing.
@@ -275,33 +299,41 @@ Requires `jq` and `python3`.
 
 Optional: `--with-read-guard` also wires `track-reads.sh` + `require-read-before-edit.sh`. Recent Claude Code versions enforce read-before-edit natively, so only add it for older versions. `--with-comment-guard` blocks edits that add comments or docstrings; `--with-em-dash-guard` blocks em dashes in `.md`/`.mdx`/`.markdown`. Both are house style rather than correctness rules, so ask before wiring them. `--with-claude-md-nudge` has Claude propose `CLAUDE.md` lines once per session after repeated guardrail hits; it costs an extra turn when it fires, so offer it too.
 
-### 6. Install skills (if selected and not already installed)
+### 6. Install skills and agents (not as the plugin; if selected and not already installed)
 
-Copy **only the skills Phase 0 reported as `missing`**. Skills are system-wide,
-so any already present already cover this project - leave them as-is rather than
-overwriting (a blind `cp -r` would clobber local edits). The guard below copies
-each skill only when its directory is absent:
+Skip when running as the plugin: it provides every skill and agent. Otherwise
+copy **only the entries Phase 0 reported as `missing`**. Skills are
+system-wide, so any already present already cover this project - leave them
+as-is rather than overwriting (a blind `cp -r` would clobber local edits). The
+guard below copies each skill and agent only when it is absent:
 
 ```bash
-mkdir -p ~/.claude/skills
-for s in commit commit-push-pr simplify remember dream new-project adopt-project reflect test-audit; do
-  [ -d ~/.claude/skills/$s ] || cp -r <repo-path>/skills/$s ~/.claude/skills/
+mkdir -p ~/.claude/skills ~/.claude/agents
+for s in commit commit-push-pr dep-vuln-update remember dream new-project adopt-project reflect test-audit product-critic subagent-dispatch; do
+  [ -d ~/.claude/skills/$s ] || cp -r <starter-root>/skills/$s ~/.claude/skills/
+done
+for a in code-reviewer test-auditor; do
+  [ -f ~/.claude/agents/$a.md ] || cp <starter-root>/agents/$a.md ~/.claude/agents/
 done
 ```
 
 To deliberately refresh an already-installed skill (e.g. after pulling a newer
-repo), copy that one explicitly: `cp -r <repo-path>/skills/<name> ~/.claude/skills/`.
+repo), copy that one explicitly: `cp -r <starter-root>/skills/<name> ~/.claude/skills/`.
 
 Installed skills:
 - `/commit` - single well-crafted git commit with "why not what" message
 - `/commit-push-pr` - full workflow: branch, commit, push, create/update PR
-- `/simplify` - 3 parallel agents review your diff for reuse, quality, efficiency
+- `/dep-vuln-update` - scan lockfiles with osv-scanner and clear advisories with the smallest change
 - `/remember` - review auto-memory and promote to CLAUDE.md or CLAUDE.local.md
 - `/dream` - memory consolidation: merge, prune, re-index memory files
 - `/new-project` - this skill (bootstrap a new project)
 - `/adopt-project` - apply these patterns to an existing codebase
 - `/reflect` - read ledger, cluster recurring mistakes, propose improvements
 - `/test-audit` - authoring gate for new tests; read-only-first audit of an existing suite
+- `/product-critic` - drive a running web app as a user via the `agent-browser` CLI and report gaps
+- `subagent-dispatch` - rules for picking a model tier and isolating parallel subagent work
+
+For code cleanup, use Claude Code's built-in `/simplify`.
 
 ### 7. Initialize the self-improvement ledger
 
@@ -357,17 +389,16 @@ Confirm each item before reporting done:
 - [ ] Project directory with feature-based structure (`src/features`, `src/services`, `src/utils`, `src/types`, `src/constants`, `src/schemas`, `src/entrypoints`, `src/migrations`, `tests/`, `docs/`, `scripts/`)
 - [ ] `CLAUDE.md` copied from `templates/CLAUDE.md` (not inlined) with project name and description filled in
 - [ ] `.gitignore`, `.env.example`, `README.md`, and `CLAUDE.local.md` present (`CLAUDE.local.md` gitignored)
-- [ ] `.claude/rules/starter-patterns.md` written
+- [ ] `.worktreeinclude` lists `CLAUDE.local.md`
+- [ ] `.claude/rules/starter-patterns.md` written with `paths:` frontmatter
 - [ ] Lint configs copied + deps installed - `biome.jsonc` + `eslint.config.mjs` (TS/JS) or `ruff.toml` + `pyrightconfig.json` (Python); skipped for other stacks
 - [ ] `eslint.shadcn.mjs` copied, `@shadcn/lint` installed, and the fragment spread into `eslint.config.mjs` - only if the Tailwind follow-up was yes
 - [ ] Foundation templates copied - env boundary + error registry + truncator for the stack (TS or Python); skipped for other stacks
-- [ ] Hooks present in `~/.claude/hooks/` and configured in `settings.json` (installed now if selected, or already detected in Phase 0)
-- [ ] Skills present in `~/.claude/skills/` (missing ones installed if selected; already-present ones left as-is)
+- [ ] Hooks active: provided by the plugin, or present in `~/.claude/hooks/` and configured in `settings.json` (installed now if selected, or already detected in Phase 0)
+- [ ] Skills and agents active: provided by the plugin, or present in `~/.claude/skills/` and `~/.claude/agents/` (missing ones installed if selected; already-present ones left as-is)
 - [ ] `.harness/reflections/` created and `.harness/ledger.jsonl` added to `.gitignore`
-- [ ] `reflect` skill present at `~/.claude/skills/reflect`
+- [ ] `reflect` skill available (plugin, or `~/.claude/skills/reflect`)
 - [ ] LSP plugin for the stack enabled in `.claude/settings.json`, and a missing server binary reported to the developer
 - [ ] Initial git commit created
-
-## Allowed Tools
-
-Read, Write, Edit, Bash, Glob
+- [ ] `/context all` in a fresh session lists `CLAUDE.md` under **Memory files**
+- [ ] `/doctor prompt-audit` reports no stale or contradictory instruction files

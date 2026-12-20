@@ -1,10 +1,4 @@
 #!/bin/bash
-# Claude Code hook: enforce file size limits
-# PostToolUse on Write|Edit - exit 2 to block, exit 0 to pass
-# (wire to both: files can grow past the limit through repeated Edits)
-#
-# Install: copy to ~/.claude/hooks/ and add to settings.json
-# The hook receives the tool payload as JSON on stdin
 
 . "$(dirname "$0")/lib/hook-input.sh"
 hook_input_init "${1:-}"
@@ -86,13 +80,11 @@ EOF
   exit 2
 
 elif [ "$LINE_COUNT" -gt "$WARN_THRESHOLD" ]; then
-  cat >&2 <<EOF
-⚠️ FILE GETTING LARGE: $FILE_PATH has $LINE_COUNT lines (target: <$WARN_THRESHOLD)
+  hook_emit_context PostToolUse "⚠️ FILE GETTING LARGE: $FILE_PATH has $LINE_COUNT lines (target: <$WARN_THRESHOLD)
 
 Consider splitting soon.
 
-$SPLIT_ADVICE
-EOF
+$SPLIT_ADVICE"
   [ -x "$(dirname "$0")/lib/log-event.sh" ] && "$(dirname "$0")/lib/log-event.sh" file-size warn "$FILE_PATH" "$LINE_COUNT lines (target <$WARN_THRESHOLD)"
   exit 0
 fi
