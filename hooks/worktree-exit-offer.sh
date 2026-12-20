@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-cd "${CLAUDE_PROJECT_DIR:-$PWD}" 2>/dev/null || exit 0
+. "$(dirname "$0")/lib/hook-input.sh"
+hook_input_init ""
+WORK_DIR=$(hook_input_field '.cwd')
+cd "${WORK_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}}" 2>/dev/null || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 GIT_DIR=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0

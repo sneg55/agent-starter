@@ -58,7 +58,7 @@ fi
 
 # Only output if there are issues
 if [ "$PCT" -lt 64 ] || [ -n "$VIOLATIONS" ]; then
-  cat >&2 <<EOF
+  cat <<EOF
 📊 Codebase Health Report
 ━━━━━━━━━━━━━━━━━━━━━━━━
 Files under 200 lines: $PCT% (target: 64%)
@@ -74,11 +74,11 @@ Distribution:
 EOF
 
   if [ -n "$VIOLATIONS" ]; then
-    echo -e "\nFiles over 500 lines (need splitting):$VIOLATIONS" >&2
+    echo -e "\nFiles over 500 lines (need splitting):$VIOLATIONS"
   fi
   
   if [ "$PCT" -lt 64 ]; then
-    echo -e "\n⚠️ Below 64% target. Prioritize splitting large files." >&2
+    echo -e "\n⚠️ Below 64% target. Prioritize splitting large files."
   fi
 fi
 

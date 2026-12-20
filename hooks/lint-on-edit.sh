@@ -83,7 +83,7 @@ case "$FILE_PATH" in
           python3 -m pip install --quiet mypy >/dev/null 2>&1 && command -v mypy >/dev/null 2>&1 && MYPY=mypy
         fi
         # Install can fail (no network, no pip). Warn without blocking the edit.
-        [ -z "$MYPY" ] && printf 'mypy not installed and auto-install failed; skipping type-check for %s. Install mypy to enable (e.g. `pip install mypy`).\n' "$FILE_PATH" >&2
+        [ -z "$MYPY" ] && hook_emit_context PostToolUse "$(printf 'mypy not installed and auto-install failed; skipping type-check for %s. Install mypy to enable (e.g. `pip install mypy`).' "$FILE_PATH")"
       fi
       if [ -n "$MYPY" ]; then
         if ! MYPY_OUT=$("$MYPY" "$FILE_PATH" 2>&1); then

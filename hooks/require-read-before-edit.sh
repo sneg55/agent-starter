@@ -37,7 +37,7 @@ READ_LOG="$SESSION_DIR/read-files.txt"
 # If the log doesn't exist, the companion hook isn't installed. Fail open
 # with a warning on stderr (exit 0 so we don't block unrelated work).
 if [ ! -f "$READ_LOG" ]; then
-  echo "[require-read-before-edit] warning: $READ_LOG not found; install track-reads.sh" >&2
+  hook_emit_context PreToolUse "[require-read-before-edit] warning: $READ_LOG not found; install track-reads.sh"
   exit 0
 fi
 

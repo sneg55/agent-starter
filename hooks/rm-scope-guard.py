@@ -90,7 +90,48 @@ def rm_invocations(command, cwd):
         segment.append(token)
 
 
-def escapes(argument, resolve_dir, boundary):
+def git_output(directory, *arguments):
+    try:
+        result = subprocess.run(
+            ["git", "-C", directory, *arguments],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def common_git_dir(directory):
+    path = git_output(directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(path) if path else None
+
+
+def worktree_root(directory):
+    path = git_output(directory, "rev-parse", "--show-toplevel")
+    return os.path.realpath(path) if path else None
+
+
+def boundaries_for(project_dir, cwd):
+    if not project_dir:
+        return [cwd]
+    found = [project_dir]
+    project_common = common_git_dir(project_dir)
+    cwd_root = worktree_root(cwd) if os.path.isdir(cwd) else None
+    if project_common and cwd_root and common_git_dir(cwd_root) == project_common:
+        found.append(cwd_root)
+    return found
+
+
+def inside(target, boundary):
+    return target == boundary or target.startswith(boundary + os.sep)
+
+
+def escapes(argument, resolve_dir, boundaries):
     expanded = os.path.expanduser(argument)
     for form in ("${HOME}", "$HOME"):
         expanded = expanded.replace(form, os.path.expanduser("~"))
@@ -101,9 +142,7 @@ def escapes(argument, resolve_dir, boundary):
     else:
         target = os.path.join(resolve_dir, expanded)
     target = os.path.realpath(target)
-    if target == boundary:
-        return False
-    return not target.startswith(boundary + os.sep)
+    return not any(inside(target, boundary) for boundary in boundaries)
 
 
 def main():
@@ -118,17 +157,19 @@ def main():
     if not command or not RM_PATTERN.search(command):
         return 0
 
-    boundary = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    boundary = os.path.realpath(boundary)
+    cwd = os.path.realpath(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+    project_dir = os.path.realpath(project_dir) if project_dir else None
+    boundaries = boundaries_for(project_dir, cwd)
 
     saw_rm = False
     escaping = []
-    for arguments, resolve_dir in rm_invocations(command, boundary):
+    for arguments, resolve_dir in rm_invocations(command, cwd):
         saw_rm = True
         for argument in arguments:
             if argument == "--" or argument.startswith("-"):
                 continue
-            if escapes(argument, resolve_dir, boundary):
+            if escapes(argument, resolve_dir, boundaries):
                 escaping.append(argument)
 
     if not saw_rm or not escaping:
@@ -136,7 +177,7 @@ def main():
 
     log_event(escaping[0], f"{len(escaping)} target(s) outside cwd")
     print(
-        f"Blocked: rm target outside the working directory ({boundary}).",
+        f"Blocked: rm target outside the project ({', '.join(boundaries)}).",
         file=sys.stderr,
     )
     for argument in escaping[:MAX_REPORTED]:
@@ -146,8 +187,8 @@ def main():
     print(
         "\nDeleting outside the project is unrecoverable and is almost never what the task "
         "asked for. Move the path into a project-local .trash/ directory instead, re-run the "
-        "rm from a shell outside Claude, or set CLAUDE_ALLOW_DANGEROUS=1 for a session that "
-        "genuinely needs it.",
+        "rm from a shell outside Claude, or have the developer launch claude with CLAUDE_ALLOW_DANGEROUS=1 for a "
+        "session that genuinely needs it.",
         file=sys.stderr,
     )
     return 2

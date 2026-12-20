@@ -37,6 +37,10 @@ echo '{"tool_input":{"command":"git push --force"}}' \
   | CLAUDE_ALLOW_DANGEROUS=1 bash "$HOOK" 2>/dev/null
 assert_eq 0 $? "CLAUDE_ALLOW_DANGEROUS=1 disables the hook"
 
+msg=$(echo '{"tool_input":{"command":"git push --force"}}' | bash "$HOOK" 2>&1 >/dev/null)
+assert_eq 0 "$(printf '%s' "$msg" | grep -q 're-run with CLAUDE_ALLOW_DANGEROUS'; echo $((1 - $? )))" "block message does not tell Claude to re-run with the env var"
+assert_eq 1 "$(printf '%s' "$msg" | grep -c 'launch claude with CLAUDE_ALLOW_DANGEROUS=1')" "block message says the developer sets the env var at launch"
+
 # Legacy invocation styles still resolve the command.
 ARGUMENTS='{"command":"git push --force"}' bash "$HOOK" </dev/null 2>/dev/null
 assert_eq 2 $? "legacy \$ARGUMENTS with top-level .command still blocks"

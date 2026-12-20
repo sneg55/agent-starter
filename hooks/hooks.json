@@ -7,65 +7,50 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-file-size.sh",
-            "timeout": 5,
-            "statusMessage": "Checking file size..."
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/lint-on-edit.sh",
-            "timeout": 30,
-            "statusMessage": "Linting..."
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-silent-errors.sh",
-            "timeout": 5,
-            "statusMessage": "Checking error handling..."
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/post-edit.sh",
+            "args": [],
+            "timeout": 40,
+            "statusMessage": "Checking edit..."
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/block-dangerous-commands.sh",
+            "args": [],
             "timeout": 3,
+            "onFailure": "block",
             "statusMessage": "Checking command safety..."
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/rm-scope-guard.py\"",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/rm-scope-guard.py"],
             "timeout": 5,
-            "statusMessage": "Checking rm scope..."
+            "onFailure": "block",
+            "statusMessage": "Checking delete scope..."
           }
         ]
       }
     ],
     "SessionStart": [
       {
+        "matcher": "startup",
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-codebase-health.sh .",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-codebase-health.sh",
+            "args": ["."],
             "timeout": 15,
             "statusMessage": "Checking codebase health..."
           }
@@ -76,6 +61,7 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/worktree-session-prompt.sh",
+            "args": [],
             "timeout": 5,
             "statusMessage": "Checking worktree..."
           }
@@ -88,17 +74,20 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/worktree-exit-offer.sh",
+            "args": [],
             "timeout": 5
           }
         ]
       }
     ],
-    "UserPromptSubmit": [
+    "UserPromptExpansion": [
       {
+        "matcher": "loop",
         "hooks": [
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/suggest-loop-improvements.sh",
+            "args": [],
             "timeout": 10,
             "statusMessage": "Reviewing loop instructions..."
           }

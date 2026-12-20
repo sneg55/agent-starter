@@ -77,3 +77,7 @@ hook_input_file() {
 hook_input_command() {
   hook_input_field '.tool_input.command // .command'
 }
+
+hook_emit_context() {
+  jq -nc --arg e "$1" --arg c "$2" '{hookSpecificOutput:{hookEventName:$e,additionalContext:$c}}'
+}

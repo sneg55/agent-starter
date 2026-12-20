@@ -13,7 +13,16 @@ assert_eq 0 "$([ -x "$tmp/.claude/hooks/check-file-size.sh" ]; echo $?)" "hooks 
 assert_eq 0 "$([ -x "$tmp/.claude/hooks/lib/log-event.sh" ]; echo $?)" "lib helper copied"
 assert_eq 0 "$([ -x "$tmp/.claude/hooks/rm-scope-guard.py" ]; echo $?)" "python hooks copied executable"
 n=$(jq '[.hooks.PostToolUse[].hooks[].command] | length' "$tmp/.claude/settings.json")
-assert_eq 3 "$n" "three PostToolUse hooks wired"
+assert_eq 1 "$n" "one PostToolUse dispatcher wired"
+post=$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$tmp/.claude/settings.json")
+assert_eq "\"$tmp/.claude/hooks/post-edit.sh\"" "$post" "post-edit wired with a quoted path"
+assert_eq 0 "$(jq '[.. | strings | select(test("check-file-size|lint-on-edit|check-silent-errors"))] | length' "$tmp/.claude/settings.json")" "the three sub-hooks are not wired separately"
+assert_eq "Bash|PowerShell" "$(jq -r '.hooks.PreToolUse[0].matcher' "$tmp/.claude/settings.json")" "guards match Bash and PowerShell"
+assert_eq 2 "$(jq '[.hooks.PreToolUse[].hooks[] | select(.onFailure == "block")] | length' "$tmp/.claude/settings.json")" "both guards fail closed"
+assert_eq startup "$(jq -r '.hooks.SessionStart[] | select(.hooks[0].command | test("check-codebase-health")) | .matcher' "$tmp/.claude/settings.json")" "codebase-health runs on startup only"
+assert_eq loop "$(jq -r '.hooks.UserPromptExpansion[0].matcher' "$tmp/.claude/settings.json")" "loop review wired on UserPromptExpansion"
+assert_eq null "$(jq -r '.hooks.UserPromptSubmit' "$tmp/.claude/settings.json")" "nothing on UserPromptSubmit by default"
+assert_eq 0 "$(jq '[.. | objects | select(has("command")) | .command | select((startswith("\"") or startswith("python3 \"")) | not)] | length' "$tmp/.claude/settings.json")" "every wired command quotes its script path"
 pre=$(jq '[.hooks.PreToolUse[].hooks[].command] | length' "$tmp/.claude/settings.json")
 assert_eq 2 "$pre" "dangerous-commands and rm-scope-guard wired in PreToolUse"
 sess=$(jq '[.hooks.SessionStart[].hooks[].command] | length' "$tmp/.claude/settings.json")
@@ -35,7 +44,7 @@ assert_eq "$(cat "$ROOT/VERSION")" "$ver" "version stamped"
 # Case 2: re-running adds no duplicates
 bash "$INSTALL" --claude-dir "$tmp/.claude" >/dev/null
 n=$(jq '[.hooks.PostToolUse[].hooks[].command] | length' "$tmp/.claude/settings.json")
-assert_eq 3 "$n" "re-run is idempotent"
+assert_eq 1 "$n" "re-run is idempotent"
 rm -rf "$tmp"
 
 # Case 3: preserves unrelated settings and custom hook entries
@@ -50,7 +59,7 @@ assert_eq opus "$model" "unrelated keys preserved"
 custom=$(jq '[.hooks.PostToolUse[].hooks[].command | select(. == "/custom/hook.sh")] | length' "$tmp/.claude/settings.json")
 assert_eq 1 "$custom" "existing custom hook preserved"
 n=$(jq '[.hooks.PostToolUse[].hooks[].command] | length' "$tmp/.claude/settings.json")
-assert_eq 4 "$n" "3 new entries + 1 existing"
+assert_eq 2 "$n" "1 new entry + 1 existing"
 rm -rf "$tmp"
 
 # Case 4: --with-read-guard wires the pair
@@ -60,6 +69,11 @@ guard=$(jq '[.hooks.PreToolUse[].hooks[].command | select(test("require-read-bef
 assert_eq 1 "$guard" "read guard wired with flag"
 track=$(jq '[.hooks.PostToolUse[].hooks[].command | select(test("track-reads"))] | length' "$tmp/.claude/settings.json")
 assert_eq 1 "$track" "track-reads wired with flag"
+mentions=$(jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("track-reads"))] | length' "$tmp/.claude/settings.json")
+assert_eq 1 "$mentions" "track-reads also wired on UserPromptSubmit for @ mentions"
+bash "$INSTALL" --claude-dir "$tmp/.claude" --with-read-guard >/dev/null
+assert_eq 1 "$(jq '[.hooks.UserPromptSubmit[].hooks[]] | length' "$tmp/.claude/settings.json")" "read-guard wiring is idempotent on UserPromptSubmit"
+assert_eq 1 "$(jq '[.hooks.PostToolUse[].hooks[].command | select(test("track-reads"))] | length' "$tmp/.claude/settings.json")" "read-guard wiring is idempotent on PostToolUse"
 rm -rf "$tmp"
 
 tmp=$(mktemp -d)
@@ -96,9 +110,40 @@ rm -rf "$tmp"
 tmp=$(mktemp -d)
 bash "$INSTALL" --claude-dir "$tmp/.claude" --with-claude-md-nudge >/dev/null
 bash "$INSTALL" --claude-dir "$tmp/.claude" --with-claude-md-nudge >/dev/null
-nudge=$(jq '[.hooks.Stop[].hooks[].command | select(test("suggest-claude-md-update.sh$"))] | length' "$tmp/.claude/settings.json")
+nudge=$(jq '[.hooks.Stop[].hooks[].command | select(test("suggest-claude-md-update.sh\"$"))] | length' "$tmp/.claude/settings.json")
 assert_eq 1 "$nudge" "CLAUDE.md nudge wired once in Stop with flag, idempotent on re-run"
 assert_eq 0 "$([ -x "$tmp/.claude/hooks/suggest-claude-md-update.sh" ]; echo $?)" "nudge hook copied executable"
+rm -rf "$tmp"
+
+tmp=$(mktemp -d)
+mkdir -p "$tmp/.claude"
+cat > "$tmp/.claude/settings.json" <<'EOF'
+{"hooks":{
+ "PostToolUse":[
+  {"matcher":"Write|Edit","hooks":[{"type":"command","command":"~/.claude/hooks/check-file-size.sh"}]},
+  {"matcher":"Write|Edit","hooks":[{"type":"command","command":"~/.claude/hooks/lint-on-edit.sh"}]},
+  {"matcher":"Write|Edit","hooks":[{"type":"command","command":"~/.claude/hooks/check-silent-errors.sh"}]},
+  {"matcher":"Write","hooks":[{"type":"command","command":"/custom/hook.sh"}]}],
+ "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.claude/hooks/block-dangerous-commands.sh"}]}],
+ "SessionStart":[{"hooks":[{"type":"command","command":"~/.claude/hooks/check-codebase-health.sh ."}]}],
+ "UserPromptSubmit":[{"hooks":[{"type":"command","command":"~/.claude/hooks/suggest-loop-improvements.sh"}]}]}}
+EOF
+bash "$INSTALL" --claude-dir "$tmp/.claude" >/dev/null
+assert_eq 2 "$(jq '[.hooks.PostToolUse[].hooks[]] | length' "$tmp/.claude/settings.json")" "legacy trio replaced by post-edit, custom hook kept"
+assert_eq 1 "$(jq '[.hooks.PreToolUse[].hooks[] | select(.command | test("block-dangerous"))] | length' "$tmp/.claude/settings.json")" "legacy dangerous-command entry not duplicated"
+assert_eq 1 "$(jq '[.hooks.SessionStart[].hooks[] | select(.command | test("check-codebase-health"))] | length' "$tmp/.claude/settings.json")" "legacy codebase-health entry not duplicated"
+assert_eq null "$(jq -r '.hooks.UserPromptSubmit' "$tmp/.claude/settings.json")" "legacy loop review moved off UserPromptSubmit"
+assert_eq 0 "$(jq '[.. | strings | select(startswith("~/"))] | length' "$tmp/.claude/settings.json")" "no unquoted tilde commands remain"
+rm -rf "$tmp"
+
+tmp=$(mktemp -d)
+mkdir -p "$tmp/.claude"
+HOME="$tmp" bash "$INSTALL" --claude-dir "$tmp/.claude" >/dev/null
+for cmd in $(jq -r '.. | objects | select(has("command")) | .command | sub("^python3 "; "") | sub(" \\.$"; "") | sub(" --hook$"; "")' "$tmp/.claude/settings.json" | tr -d '"'); do
+  resolved=$(HOME="$tmp" bash -c "printf '%s' \"$cmd\"")
+  assert_eq 0 "$([ -f "$resolved" ]; echo $?)" "default-dir wired path resolves: $cmd"
+  assert_eq 0 "$(case "$cmd" in '$HOME/.claude/hooks/'*) echo 0 ;; *) echo 1 ;; esac)" "default-dir path uses HOME: $cmd"
+done
 rm -rf "$tmp"
 
 # Case 5: refuses to touch invalid settings.json

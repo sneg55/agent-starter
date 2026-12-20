@@ -8,7 +8,8 @@ hook_input_init ""
 SESSION=$(hook_input_field '.session_id')
 [ -n "$SESSION" ] || exit 0
 
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(hook_input_field '.cwd')}"
+PROJECT_DIR="$(hook_input_field '.cwd')"
+PROJECT_DIR="${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}"
 cd "${PROJECT_DIR:-$PWD}" 2>/dev/null || exit 0
 TOP=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 LEDGER="$TOP/.harness/ledger.jsonl"

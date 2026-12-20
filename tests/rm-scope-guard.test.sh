@@ -13,7 +13,7 @@ RM=$(printf 'r%s' m)
 run_guard() { # command -> prints exit code
   jq -nc --arg c "$1" --arg d "$WORK" \
     '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
-    | CLAUDE_ALLOW_DANGEROUS=0 python3 "$HOOK" >/dev/null 2>&1
+    | env -u CLAUDE_PROJECT_DIR CLAUDE_ALLOW_DANGEROUS=0 python3 "$HOOK" >/dev/null 2>&1
   echo $?
 }
 
@@ -66,5 +66,45 @@ assert_eq 2 "$(run_guard "$RM -rf ../sibling >/dev/null")" \
 
 assert_eq 0 "$(printf 'not json' | python3 "$HOOK" >/dev/null 2>&1; echo $?)" \
   "malformed payload fails open"
+
+PROJ="$WORK/proj"
+mkdir -p "$PROJ/sub" "$WORK/other"
+git init -q "$PROJ"
+git -C "$PROJ" config user.email t@example.com
+git -C "$PROJ" config user.name test
+git -C "$PROJ" commit -q --allow-empty -m seed
+
+run_in() { # project_dir cwd command -> prints exit code
+  jq -nc --arg c "$3" --arg d "$2" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
+    | env CLAUDE_PROJECT_DIR="$1" CLAUDE_ALLOW_DANGEROUS=0 python3 "$HOOK" >/dev/null 2>&1
+  echo $?
+}
+
+assert_eq 0 "$(run_in "$PROJ" "$PROJ/sub" "$RM -rf build")" \
+  "project dir boundary allows a target in a subdirectory cwd"
+assert_eq 2 "$(run_in "$PROJ" "$WORK" "$RM -rf $WORK/other")" \
+  "a payload cwd that followed cd .. does not widen the boundary"
+assert_eq 2 "$(run_in "$PROJ" "$WORK" "$RM -rf other")" \
+  "a relative target resolved from a widened cwd is still outside the project"
+assert_eq 2 "$(run_in "$PROJ" "$PROJ" "cd .. && $RM -rf other")" \
+  "cd .. inside the command is still blocked with a project dir"
+
+LINKED="$WORK/linked"
+git -C "$PROJ" worktree add -q -b linked "$LINKED"
+assert_eq 0 "$(run_in "$PROJ" "$LINKED" "$RM -rf build")" \
+  "a worktree of the same repo is inside the boundary"
+assert_eq 0 "$(run_in "$PROJ" "$LINKED/." "$RM -rf $LINKED/dist")" \
+  "an absolute target in a worktree of the same repo is allowed"
+assert_eq 2 "$(run_in "$PROJ" "$LINKED" "$RM -rf $WORK/other")" \
+  "a worktree does not open the rest of the parent directory"
+
+STRANGER="$WORK/stranger"
+mkdir -p "$STRANGER"
+git init -q "$STRANGER"
+assert_eq 2 "$(run_in "$PROJ" "$STRANGER" "$RM -rf build")" \
+  "an unrelated repo as cwd is not an allowed boundary"
+assert_eq 2 "$(run_in "$PROJ" "$STRANGER" "$RM -rf $STRANGER/build")" \
+  "an absolute target in an unrelated repo is blocked"
 
 exit $ASSERT_FAILED
