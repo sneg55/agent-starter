@@ -9,6 +9,16 @@
   "homepage": "https://github.com/sneg55/agent-starter",
   "repository": "https://github.com/sneg55/agent-starter",
   "license": "MIT",
+  "network": {
+    "hosts": [
+      "api.osv.dev",
+      "github.com",
+      "api.github.com",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org"
+    ]
+  },
   "keywords": [
     "claude-code",
     "skills",
