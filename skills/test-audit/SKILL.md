@@ -99,9 +99,12 @@ product bug: reproduce it and repair the owner, never delete the test for it.
   candidate.
 - Split the suite into **lanes** along production owner boundaries (not file
   prefixes). Give each test file exactly one lane. When the suite is too large
-  to read in full in one context, give each lane its own read-only `test-auditor`
-  agent (shipped in this plugin's `agents/`, tools limited to Read, Grep, Glob and
-  Bash), and load the `subagent-dispatch` skill to pick the model tier.
+  to read in full in one context, give each lane its own read-only test-auditor
+  agent: `agent-starter:test-auditor` when installed as the plugin, `test-auditor`
+  when copied to `~/.claude/agents/`. Its tools are limited to Read, Grep, Glob and
+  Bash. If neither is installed (a skills-only install), use a general-purpose
+  subagent and tell it to stay read-only. Load the `subagent-dispatch` skill to
+  pick the model tier.
 
 ### Phase 2: Ledger (read-only)
 

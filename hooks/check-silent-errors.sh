@@ -1,6 +1,4 @@
 #!/bin/bash
-# Claude Code hook: block writes that introduce silent error handling.
-# PostToolUse on Write|Edit - exit 2 to block with stderr, exit 0 to pass.
 #
 # Catches: bare `except:`, `except: pass`, `except: ...`, empty `catch {}`,
 # and `catch` blocks whose only body is console.log (swallows errors with
