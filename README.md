@@ -15,7 +15,8 @@ A toolkit for setting up projects that AI agents can work in safely and producti
 
 | Component | What it does | Where |
 |-----------|--------------|-------|
-| **Skills** | 10 slash commands: scaffold, adopt, commit, reflect, remember, dream, test-audit, dep-vuln-update | [`skills/`](skills/) |
+| **Skills** | 11 slash commands: scaffold, adopt, commit, reflect, remember, dream, test-audit, product-critic, subagent-dispatch, dep-vuln-update | [`skills/`](skills/) |
+| **Agents** | Read-only reviewer subagents, `code-reviewer` and `test-auditor`, used by `/test-audit` and available generally | [`agents/`](agents/) |
 | **Hooks** | Enforcement (lint, file-size, dangerous-command) + signal capture for the loop | [`hooks/`](hooks/) |
 | **Templates** | Drop-in configs: Biome, ESLint, ruff, pyright, `CLAUDE.md`, env boundaries | [`templates/`](templates/) |
 | **Guides** | 9 engineering patterns for AI-agent codebases | [`guides/`](guides/) |
@@ -33,6 +34,12 @@ This repo doubles as a Claude Code plugin marketplace. Installing the plugin is 
 ```
 
 Then run `/new-project` (new codebase) or `/adopt-project` (existing one).
+
+For a team, run this from the project so every clone gets it (see [`TEAM.md`](TEAM.md)):
+
+```
+claude plugin install agent-starter@agent-starter --scope project
+```
 
 ## Install
 
@@ -59,7 +66,8 @@ No install needed. Give an agent the repo URL and it reads the matching entry fi
 
 ### Notes on the plugin and hooks
 
-- The plugin wires five enforcement hooks (file-size, lint-on-edit, silent-error, dangerous-command, codebase-health) plus a `/loop` instruction-review hook, all from [`hooks/hooks.json`](hooks/hooks.json).
+- The plugin wires seven hook entries from [`hooks/hooks.json`](hooks/hooks.json): post-edit (lint-on-edit, file-size and silent-error checks, run in sequence), the dangerous-command guard, the rm scope guard, codebase-health, the worktree session prompt, the worktree exit offer, and a `/loop` instruction-review hook.
+- On PostToolUse, exit 2 does not block the write (the tool already ran). It flags the write to Claude, which then fixes it. Blocking happens on PreToolUse, where the guards carry `"onFailure": "block"` so a crashed or timed-out guard stops the call.
 - The read-before-edit guard pair is left out of the plugin on purpose (recent Claude Code enforces read-before-edit natively). Opt into it with `./install.sh --with-read-guard`.
 - `install.sh` merges its `settings.json` wiring idempotently via jq, so re-runs never duplicate entries.
 
@@ -75,31 +83,37 @@ Install all skills globally with [npx skills](https://github.com/vercel-labs/ski
 | `/adopt-project` | Audits an existing codebase, proposes components grouped by invasiveness, applies only what you approve. The audit also finds which LSP plugins the languages call for and which generated paths to deny reads on. Mirrors `ADOPT.md`. |
 | `/commit` | One well-crafted commit: analyzes the diff, follows repo style, writes a "why not what" message. Includes the Git Safety Protocol. |
 | `/commit-push-pr` | Full git flow: branch, commit, push, and create/update a PR with summary and test plan. |
-| `/simplify` | Spawns 3 parallel agents (Code Reuse, Quality, Efficiency) to review your diff and fix issues. |
 | `/reflect` | The **promote** step of the loop: reads the `.harness` ledger and `feedback` memories, clusters recurring mistakes, proposes gated rule/threshold/lint/ADR changes. |
 | `/remember` | Scans auto-memory and proposes promotions to `CLAUDE.md`, `CLAUDE.local.md`, or shared memory. Detects duplicates, stale entries, conflicts. |
 | `/dream` | Memory consolidation: merges, prunes, and re-indexes memory files across four phases (orient, gather, consolidate, prune). |
+| `/product-critic` | Drives a running web app as a user through the `agent-browser` CLI (which must be installed): predicts before acting, keeps a coverage map, and reports ranked findings on dead buttons, missing features, and expectation mismatches. |
+| `/subagent-dispatch` | Before every subagent dispatch: pick the model tier by decision content, step up one tier after a rate limit, one worker per worktree, freeze a shared contract before parallel work. |
 | `/test-audit` | Authoring gate for every new or changed test, plus a read-only-first audit that ledgers an existing suite (retain, fix, consolidate, delete), proves each repair by mutation, and finds production exports only tests call. |
 | `/dep-vuln-update` | Clears known dependency advisories with the smallest change: scans tracked lockfiles with osv-scanner, bumps direct deps or overrides transitive ones, flags major bumps for you, verifies with the repo's own tests, one commit per repo. |
 
+For diff cleanup use Claude Code's built-in `/simplify`; this repo no longer ships its own.
+
+`/commit`, `/commit-push-pr`, `/new-project`, `/adopt-project` and `/dep-vuln-update` set `disable-model-invocation: true`: you type them, Claude does not start them on its own.
+
 ### Hooks
 
-Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires the nine defaults; `install.sh` wires them into `~/.claude`, and six more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
+Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires seven default entries; `install.sh` wires them into `~/.claude`, and more are opt-in behind flags. See [`guides/hooks-reference.md`](guides/hooks-reference.md) for the hook system itself. Needs `jq` and `python3`.
 
 | Hook | Fires on | What it does |
 |------|----------|--------------|
-| `check-file-size.sh` | Write/Edit | Warns when a file exceeds size targets. Per-project overrides via `.harness/file-size.conf`. |
-| `lint-on-edit.sh` | Write/Edit | Lints + typechecks the file just written. |
-| `check-silent-errors.sh` | Write/Edit | Blocks writes that introduce swallowed/silent error handling. |
-| `block-dangerous-commands.sh` | Bash | Blocks destructive shell commands before they run. |
-| `rm-scope-guard.py` | Bash | Blocks `rm` whose targets escape the working directory; allows the rest. |
+| `post-edit.sh` | Write/Edit | The single PostToolUse entry. Runs `lint-on-edit.sh`, `check-file-size.sh` and `check-silent-errors.sh` in sequence on the same payload. Failures flag the write to Claude (exit 2); warnings reach Claude as additional context. |
+| `lint-on-edit.sh` | via `post-edit.sh` | Lints + typechecks the file just written. |
+| `check-file-size.sh` | via `post-edit.sh` | Warns when a file exceeds size targets. Per-project overrides via `.harness/file-size.conf`. |
+| `check-silent-errors.sh` | via `post-edit.sh` | Flags writes that introduce swallowed/silent error handling. |
+| `block-dangerous-commands.sh` | Bash, PowerShell | Blocks destructive shell commands before they run. |
+| `rm-scope-guard.py` | Bash, PowerShell | Blocks `rm` whose targets fall outside the project directory (`CLAUDE_PROJECT_DIR`) or a worktree of the same repo, regardless of `cd`; allows the rest. |
 | `check-codebase-health.sh` | Session start | Surfaces codebase-health signals at the start of a session. |
 | `worktree-session-prompt.sh` | Session start | Reports whether this is the shared main checkout or a worktree, and asks before editing the shared one. |
 | `worktree-exit-offer.sh` | Stop | Offers to leave a worktree once it is clean and fully pushed. |
-| `suggest-loop-improvements.sh` | Prompt submit | On `/loop`, injects an instruction-review step. |
+| `suggest-loop-improvements.sh` | `/loop` expansion | On `/loop`, injects an instruction-review step. |
 | `track-reads.sh` + `require-read-before-edit.sh` | Read / Write+Edit | Opt-in (`--with-read-guard`): blocks edits to files not read this session. |
 | `check-new-comments.py` | Write/Edit/MultiEdit | Opt-in (`--with-comment-guard`): blocks edits that add comments or docstrings. Toolchain directives pass. |
-| `check-em-dash.py` | Write/Edit | Opt-in (`--with-em-dash-guard`): blocks em dashes in `.md` / `.mdx` / `.markdown`. |
+| `check-em-dash.py` | Write/Edit | Opt-in (`--with-em-dash-guard`): flags em dashes in `.md` / `.mdx` / `.markdown`. |
 | `suggest-claude-md-update.sh` | Stop | Opt-in (`--with-claude-md-nudge`): once per session, after 3+ guardrail events, has Claude propose `CLAUDE.md` lines for your approval. |
 | `dep-vuln-scan.py` | Bash | Opt-in (`--with-dep-vuln-gate`): on `git commit` and PR/MR creation, reports known advisories in tracked lockfiles. Never blocks. Needs osv-scanner. |
 | `lib/log-event.sh` | called by hooks | Appends one JSON event to `.harness/ledger.jsonl` (the loop's signal capture). |
@@ -136,7 +150,7 @@ Engineering patterns in [`guides/`](guides/).
 | `error-id-registry.md` | Stable error IDs (`E_CFG_003`) shared across logs, telemetry, docs, and agents. |
 | `discriminated-union-results.md` | `Result<Ok, Err>` as the one shape every fallible function returns, exhaustiveness-checked by the compiler. |
 | `abort-signal-threading.md` | Threading `AbortSignal` through long-running calls so Ctrl+C, timeouts, and obsoleted work actually stop. |
-| `prompt-caching.md` | Structuring prompts so Anthropic's prefix cache hits 80%+, plus the silent cache-breakers to avoid. |
+| `prompt-caching.md` | Structuring prompts for Anthropic's prefix cache (tools, system, messages order), automatic caching, the 1-hour TTL, the 20-block lookback, and the silent cache-breakers to avoid. |
 | `zod-at-the-boundary.md` | Validate external data once, at entry; the schema is the source of truth for the type. |
 
 ## The Self-Improvement Loop
@@ -153,7 +167,7 @@ The loop has four parts. The first three reuse the existing memory + hooks syste
    └──────────────────────────────────────────────┘
 ```
 
-- **① Signal.** `hooks/lib/log-event.sh` appends one JSON event to the project's `.harness/ledger.jsonl` every time an enforcement hook blocks or warns (file too large, lint failure, swallowed error, edit-before-read). It's best-effort and always exits 0, so logging can never break a hook. Your explicit corrections are already captured as `feedback` memories, the highest-value signal.
+- **① Signal.** `hooks/lib/log-event.sh` appends one JSON event to the project's `.harness/ledger.jsonl` every time an enforcement hook blocks, flags or warns (file too large, lint failure, swallowed error, edit-before-read). It's best-effort and always exits 0, so logging can never break a hook. Your explicit corrections are already captured as `feedback` memories, the highest-value signal.
 - **② Store.** The append-only ledger (structured events) plus the existing memory files (prose knowledge). The raw ledger is gitignored (local and noisy); distilled learnings are committed.
 - **③ Promote.** The `/reflect` skill reads the ledger and your feedback memories, clusters recurring mistakes, and **proposes** concrete changes for your approval: a new project rule, a hook-threshold tweak, a lint rule, or an ADR. Nothing is auto-applied, you stay in the loop on every change.
 - **④ Measure.** `hooks/harness-ledger-stats.sh` computes a `recurring_events` metric (mistakes that fall in recurring `(rule, path-prefix)` clusters). Each reflection records a snapshot to `.harness/reflections/YYYY-MM-DD.md`, so the next reflection can confirm a promoted rule actually reduced the mistakes it targeted.

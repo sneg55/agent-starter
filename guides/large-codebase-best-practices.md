@@ -204,7 +204,7 @@ export const E_NETWORK_TIMEOUT = 102
 Set up instructions at multiple levels of specificity:
 
 ```
-/etc/app/CLAUDE.md              # Global defaults (managed/deployed)
+/etc/claude-code/CLAUDE.md      # Managed policy (Linux/WSL; see below for macOS and Windows)
 ~/.claude/CLAUDE.md             # User's personal global prefs
 project/CLAUDE.md               # Project conventions (committed)
 project/.claude/CLAUDE.md       # Extended project instructions
@@ -212,7 +212,7 @@ project/.claude/rules/*.md      # Modular rule files (any .md gets loaded)
 project/CLAUDE.local.md         # Personal project prefs (gitignored)
 ```
 
-**Lower layers override higher ones.** Use `.claude/rules/` for modular, composable instructions instead of one massive CLAUDE.md.
+**Files are concatenated, not overridden.** Every file found is loaded into context, broadest scope first, so instructions closer to your working directory are read last. If two files contradict each other, Claude may pick either, so keep them consistent. The managed policy file lives at `/etc/claude-code/CLAUDE.md` on Linux and WSL, `/Library/Application Support/ClaudeCode/CLAUDE.md` on macOS, and `C:\Program Files\ClaudeCode\CLAUDE.md` on Windows. Use `.claude/rules/` for modular, composable instructions instead of one massive CLAUDE.md.
 
 Example rules structure:
 ```
@@ -355,9 +355,9 @@ registerTool(BashTool)
 // GrepTool/index.ts
 registerTool(GrepTool)
 
-// skills/simplify.ts
+// skills/summarize-diff.ts
 registerBundledSkill({
-  name: 'simplify',
+  name: 'summarize-diff',
   description: 'Review changed code...',
   async getPromptForCommand(args) { ... },
 })
@@ -448,7 +448,7 @@ For a large change, have a read-only subagent map the subsystem and write its fi
 
 ### Review the setup when models change
 
-Instructions written for one model can hold back the next: a rule to refactor one file at a time blocks the coordinated cross-file edits a newer model handles well. Hooks that compensate for a missing feature become overhead once the feature ships, as with this repo's read-before-edit pair. Review the `CLAUDE.md` files, rules, hooks, and skills every three to six months, and after a major model release.
+Instructions written for one model can hold back the next: a rule to refactor one file at a time blocks the coordinated cross-file edits a newer model handles well. Hooks that compensate for a missing feature become overhead once the feature ships, as with this repo's read-before-edit pair. Review the `CLAUDE.md` files, rules, hooks, and skills every three to six months, and after a major model release. Run `/doctor prompt-audit` to have Claude flag instructions written for older models, references to files that no longer exist, and contradictions (it reports first and changes nothing until you ask). Run `/context all` in a fresh session to confirm which memory files actually loaded.
 
 ---
 

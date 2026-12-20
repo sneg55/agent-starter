@@ -4,3 +4,5 @@ plans/
 .harness/ledger.jsonl
 __pycache__/
 *.pyc
+.DS_Store
+.ruff_cache/
