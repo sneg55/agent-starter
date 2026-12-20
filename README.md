@@ -145,7 +145,7 @@ Engineering patterns in [`guides/`](guides/).
 |-------|----------------|
 | `large-codebase-best-practices.md` | Directory structure, file-size targets, naming, error handling, `CLAUDE.md` hierarchy (what loads at launch vs on demand). _Derived from Anthropic's Claude Code source._ Section 16 adds navigation setup from Anthropic's large-codebase article: LSP, deny rules, a codebase map, review cadence. |
 | `lint-rules-for-ai.md` | Tiered Biome + ESLint (and ruff + pyright) rules that block the mistakes LLMs make: dropped `await`s, `any` escape hatches, hallucinated imports, half-finished functions. |
-| `hooks-reference.md` | The Claude Code hook system: 4 hook types, all 27 events, exit-code behavior, config format, 10 worked examples. |
+| `hooks-reference.md` | The Claude Code hook system: 5 hook types, all 35 events, exit codes and JSON output, config format, 11 worked examples. |
 | `tool-authoring-pattern.md` | The `BashTool/`-style directory-per-tool layout extracted from Claude Code's source. |
 | `error-id-registry.md` | Stable error IDs (`E_CFG_003`) shared across logs, telemetry, docs, and agents. |
 | `discriminated-union-results.md` | `Result<Ok, Err>` as the one shape every fallible function returns, exhaustiveness-checked by the compiler. |

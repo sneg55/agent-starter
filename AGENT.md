@@ -220,7 +220,7 @@ bash <repo-path>/install.sh
 Hooks wired by default:
 - `post-edit.sh` - after every Write/Edit (PostToolUse:Write|Edit), chains three checks on the same payload in sequence: `lint-on-edit.sh` (Biome + ESLint on save; ruff check + format for Python), `check-file-size.sh` (warns over 200 lines, flags files over 300 lines), and `check-silent-errors.sh` (flags swallowed exceptions). The write has already happened, so a hit flags the write to Claude to fix; warnings reach Claude as added context
 - `block-dangerous-commands.sh` - blocks force-push, hard resets, recursive rm on `/`/`~` (PreToolUse:Bash|PowerShell)
-- `rm-scope-guard.py` - blocks `rm` whose targets escape the working directory (PreToolUse:Bash|PowerShell)
+- `rm-scope-guard.py` - blocks `rm` whose targets escape the project directory, or a worktree of the same repo (PreToolUse:Bash|PowerShell)
 - `check-codebase-health.sh` - session-start health report (SessionStart:startup)
 - `worktree-session-prompt.sh` - report shared-checkout vs worktree at session start (SessionStart)
 - `worktree-exit-offer.sh` - offer to leave a clean, fully pushed worktree (Stop)

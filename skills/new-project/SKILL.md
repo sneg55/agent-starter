@@ -289,7 +289,7 @@ bash <starter-root>/install.sh
 Hook behavior (wired by default):
 - `post-edit.sh` - runs after every Write/Edit and chains three checks on the same payload, in sequence. `lint-on-edit.sh` runs Biome + ESLint on JS/TS and ruff check + format on Python. `check-file-size.sh` warns over 200 lines and flags files over 300 lines (skips `.md`, `.json`, `.yaml`; override per project with `.harness/file-size.conf`). `check-silent-errors.sh` flags writes that introduce swallowed exceptions. The write has already happened by then, so a hit flags the write to Claude to fix; warnings reach Claude as added context.
 - `block-dangerous-commands.sh` - blocks force-push, hard resets, recursive rm on `/`/`~`, before they run.
-- `rm-scope-guard.py` - blocks any `rm` whose targets escape the working directory, and allows the rest. Complements the hook above, which only catches the catastrophic roots.
+- `rm-scope-guard.py` - blocks any `rm` whose targets escape the project directory (or a worktree of the same repo), and allows the rest. Complements the hook above, which only catches the catastrophic roots.
 - `check-codebase-health.sh` - runs at session start. Reports files over 500 lines that need splitting. Silent when healthy.
 - `worktree-session-prompt.sh` - at session start, says whether this is the shared main checkout or a linked worktree, and has Claude ask before editing the shared one. Two agents in one checkout is how a branch flip silently reverts a peer's edits.
 - `worktree-exit-offer.sh` - on Stop, offers to leave the worktree once it is clean and fully pushed, which is the one moment exiting loses nothing.

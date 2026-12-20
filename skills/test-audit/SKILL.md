@@ -78,7 +78,7 @@ product bug: reproduce it and repair the owner, never delete the test for it.
 
 - Work in a fresh worktree from `origin/main`, never the shared checkout. Run
   commands from inside that worktree: the agent-starter `rm-scope-guard` hook
-  blocks deletes outside the working directory. If you cannot, say up front that
+  blocks deletes outside the project and its worktrees. If you cannot, say up front that
   file deletions will be handed to the user as one `git rm` command.
 - Record the baseline at the pinned SHA: test file count, test LOC, and the
   pass/fail state of every in-scope file. Baseline failures go on their own list.
