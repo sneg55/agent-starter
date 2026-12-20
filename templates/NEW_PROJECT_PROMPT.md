@@ -35,7 +35,7 @@ Create these files:
 
 ### CLAUDE.md (commit this - project conventions for all contributors)
 Include:
-- Project description and architecture overview
+- One-line project description (no architecture overview: Claude reads the code for that; link the README instead)
 - Build/test/lint commands
 - Code style rules
 - Git workflow (branch naming, commit format, PR process)
@@ -119,7 +119,7 @@ Apply these rules in all generated code:
 - Initialize repo
 - Create .gitignore
 - Make initial commit with scaffold
-- Set up branch protection rules in CLAUDE.md
+- Protect the default branch with a GitHub branch rule (require PR and passing CI), and enforce "never push to main" locally with a PreToolUse hook or a permissions deny rule, not with prose in CLAUDE.md
 
 ## 7. README.md
 
@@ -131,5 +131,5 @@ Create a README with:
 
 ---
 
-Now scaffold everything. Create real files with real content - not just empty placeholders. Error utilities should have working implementations. Constants should have initial values. CLAUDE.md should have comprehensive instructions. Make it production-ready from commit zero.
+Now scaffold everything. Create real files with real content - not just empty placeholders. Error utilities should have working implementations. Constants should have initial values. CLAUDE.md should stay short (under 200 lines): only commands, rules and gotchas Claude cannot infer from the code. Make it production-ready from commit zero.
 ```

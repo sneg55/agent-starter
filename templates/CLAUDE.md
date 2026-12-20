@@ -3,14 +3,17 @@
 ## Memory
 
 Claude Code's auto memory saves notes on its own, typed as user, feedback, project, or
-reference. This file does not restate its rules. Two additions on top of it:
+reference. This file does not restate its rules. One addition on top of it:
 
 - A memory that names a file, function, or flag records what existed when it was written.
   Check that it still exists before recommending it, and prefer `git log` or the code over a
   remembered snapshot of repo state.
-- `/remember` promotes memories into this file or `CLAUDE.local.md`. `/dream` merges, prunes,
-  and re-indexes the memory directory, and documents the file format if auto memory is off
-  (`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`).
+
+<!--
+`/remember` promotes memories into this file or `CLAUDE.local.md`. `/dream` merges, prunes,
+and re-indexes the memory directory, and documents the file format if auto memory is off
+(`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`).
+-->
 
 ---
 
@@ -64,35 +67,13 @@ cost concerns, and to claims about what an account or environment can reach.
 
 ## Dispatching subagents
 
-**Always pass a model explicitly, chosen by how much judgement the task carries.** Omitting
-it inherits the session model, so the workers and the conversation orchestrating them draw
-on one budget.
-
-- A settled change in one or two files: do it inline, no subagent.
-- Mechanical breadth (a rename, a sweep, updating twenty test files, a deletion whose shape
-  is already decided): the mid tier.
-- Design judgement, unknown blast radius, or a long gate cycle worth keeping out of the
-  orchestrator's context: the top tier, chosen deliberately.
-
-Put the file paths, line numbers, and already-verified facts in the brief so the worker
-does not re-explore them. Writing the brief is most of the thinking; a worker handed no
-context will spend six figures of tokens rediscovering what you already knew.
+Always pass a `model` explicitly when you start a subagent, chosen by how much judgement the
+task carries, and load the `subagent-dispatch` skill first. A settled change in one or two
+files needs no subagent.
 
 **One worker per worktree.** Two subagents must not work in one checkout at the same time.
-Give each its own worktree and merge the results, or run them in sequence. Parallel means
-independent surfaces. Stage by path, never `git add -A`, whenever another worker is live in
-the tree.
-
-**Freeze a shared contract before dispatching in parallel.** When two halves of one change
-share an API, either dispatch them sequentially, or have the owning half publish the
-regenerated contract first and start the second from it. Otherwise the consuming half
-reports green against a contract that has since changed, and "all gates pass" is true and
-stale at the same time. Re-run the dependent half's gates after the contract half lands.
-
-**After a rate limit, replace one tier up, never on the session model.** The session model
-is the orchestrator's own budget; burning it on worker tasks risks stalling everything. Do
-not drop a tier as the recovery either. Message the rate-limited agent once its window
-resets: it resumes with full context and no lost work.
+The skill also covers the tier choice, the one-tier-up fallback after a rate limit, and
+freezing a shared contract before parallel dispatch.
 
 ## When a tool call is blocked by a classifier
 
@@ -107,6 +88,13 @@ First check whether a different, obviously appropriate tool does the same job (E
 of a shell append, Read instead of `cat`) and just use it, since that is not a workaround.
 After the answer, proceed under exactly the scope granted, do not re-ask for it later in the
 task, and do not stretch a broad grant to an unrelated system.
+
+If the classifier still blocks after the developer approved in chat, approval in conversation
+does not always satisfy it. Tell the developer the documented ways to clear an auto-mode
+block: allow the action from the `Blocked by auto mode` prompt, or from the **Recently
+blocked** tab in `/permissions` (press `r`); add an `autoMode.allow` entry for a routine
+action, or an `autoMode.environment` entry for a trusted destination, in settings; or switch
+permission mode. Then ask Claude to retry.
 
 ## Comments in code
 
@@ -126,9 +114,11 @@ license headers a build step requires. Keep those to the pragma itself with no p
 attached. When editing a file that already has comments, delete the ones on lines you touch
 and do not open a cleanup sweep.
 
+<!--
 `hooks/check-new-comments.py` enforces this if you wire it
 (`./install.sh --with-comment-guard`). Exempt a path with a glob in
 `.harness/comment-exempt`.
+-->
 
 ## Implementation Notes
 
@@ -143,30 +133,38 @@ Append entries as decisions come up - don't reconstruct them at the end. Keep ea
 
 ## Self-improvement loop
 
+Do not edit `.harness/ledger.jsonl` (local, gitignored). Reflections in
+`.harness/reflections/` are committed. Propose changes from `/reflect` to the developer;
+never apply them unasked.
+
+<!--
 This project captures its own signal and improves from it. You do not need to do
 anything special during normal work - the loop runs around you.
 
-- **Signal:** the enforcement hooks append a JSON event to `.harness/ledger.jsonl`
-  every time one blocks or warns (file too large, lint failure, silent error,
-  edit-before-read). The raw ledger is gitignored - it is local and noisy.
-- **Reflect:** run `/reflect` periodically. It reads the ledger via
+- Signal: the enforcement hooks append a JSON event to `.harness/ledger.jsonl`
+  every time one warns or flags a write (file too large, lint failure, silent error).
+  The raw ledger is gitignored - it is local and noisy.
+- Reflect: run `/reflect` periodically. It reads the ledger via
   `harness-ledger-stats.sh`, finds recurring `(rule, path-prefix)` clusters, reads
   your `feedback` memories, and proposes concrete changes - a new project rule
   below, a hook threshold tweak, a lint rule, or an ADR. Nothing is applied without
   your approval.
-- **Capture in session (opt-in):** with `--with-claude-md-nudge`, a session that trips
+- Capture in session (opt-in): with `--with-claude-md-nudge`, a session that trips
   the guardrails 3+ times ends with a proposed `CLAUDE.md` addition, for your approval.
-- **Measure:** each reflection writes `.harness/reflections/YYYY-MM-DD.md` with a
+- Measure: each reflection writes `.harness/reflections/YYYY-MM-DD.md` with a
   metric snapshot (`recurring_events`). Compare across reflections to confirm a
   promoted rule actually reduced the mistakes it targeted.
 
 Signal is private (gitignored ledger); wisdom is shared (committed reflections and
 the rules they produce).
+-->
 
 ## Response Style (optional, delete this section if it is not your taste)
 
+<!--
 These five are house style rather than correctness rules. They are here because each one
 targets a specific, repeated failure, but they shape voice, so keep only the ones you want.
+-->
 
 **Lead with the ask, and keep responses short.** Every response ends with the developer
 knowing what, if anything, they have to do. A decision, a blocker, or an action goes at the

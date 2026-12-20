@@ -1,8 +1,8 @@
 # Prompt Caching Strategy
 
-Anthropic's prompt cache has a 5-minute TTL and is keyed by prefix. A cache hit is ~10× cheaper and ~2× faster than a miss. Most agent apps leave 50–90% of their achievable cache hit rate on the table because they structure prompts naively.
+Anthropic's prompt cache is keyed by prefix. A cache read is billed at a fraction of base input price (0.1x for most models, with per-model exceptions: 0.05x on Opus 5.5 and Sonnet 5.5, see the Pricing table on the API page) and skips reprocessing the prefix. Most agent apps lose hits because they structure prompts naively.
 
-This guide is the minimum structural discipline to get hit rates above 80% without thinking about it on every call.
+This guide is the minimum structural discipline to keep hits high without thinking about it on every call.
 
 ## The one rule
 
@@ -12,31 +12,42 @@ A cache hit requires the *exact prefix* to match. One character of drift at byte
 
 ## The canonical order
 
-From first byte to last:
+The API builds the prefix in this order: `tools`, then `system`, then `messages`. Changing a level invalidates that level and every level after it. From first byte to last:
 
-1. **System prompt** (hard-coded string, rarely changes).
-2. **Tool definitions** (sorted by name, serialized with a stable JSON key order).
-3. **Retrieved context / RAG chunks** that are stable for this session or user (project CLAUDE.md, repo metadata). Sort and dedupe.
-4. **Conversation history** (append-only - never reorder past turns).
-5. **Current user turn** (the only part that changes per-call).
+1. **Tool definitions** in the real `tools` parameter (sorted by name, stable JSON key order). Put `cache_control` on the last tool.
+2. **System prompt** (hard-coded string, rarely changes), then stable context for this session or user (project CLAUDE.md, repo metadata; sorted and deduped). Put `cache_control` on the last system block.
+3. **Conversation history** (append-only, never reorder past turns).
+4. **Current user turn** (the only part that changes per call).
 
-Each of 1–3 gets a `cache_control: { type: 'ephemeral' }` breakpoint at its end. Anthropic allows up to 4 breakpoints - that's enough for this layout.
+Up to 4 breakpoints per request. Do not render tools as text inside `system`: the API caches the `tools` array as its own level, and a text copy loses that.
 
 ```ts
 const response = await client.messages.create({
-  model: 'claude-opus-4-7',
+  model: 'claude-opus-5-5',
+  max_tokens: 4096,
+  tools: [...sortedTools.slice(0, -1), { ...sortedTools.at(-1), cache_control: { type: 'ephemeral' } }],
   system: [
-    { type: 'text', text: SYSTEM_PROMPT,          cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: renderTools(tools),     cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: renderStableCtx(ctx),   cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: SYSTEM_PROMPT },
+    { type: 'text', text: renderStableCtx(ctx), cache_control: { type: 'ephemeral' } },
   ],
   messages: [
-    ...history,           // append-only
+    ...history,
     { role: 'user', content: currentTurn },
   ],
-  max_tokens: 4096,
 })
 ```
+
+## Automatic caching
+
+A single top-level `cache_control: { type: 'ephemeral' }` on the request makes the API place the breakpoint on the last cacheable block and move it forward as the conversation grows. It is the easiest way to cache a multi-turn history. It uses one of the 4 breakpoint slots, so combine it with explicit breakpoints on tools and system. It is not available on Amazon Bedrock (`bedrock-runtime`), where a top-level `cache_control` returns a 400.
+
+Automatic caching puts its breakpoint on the last block. If that block changes every request (a timestamp, per-request context), no read can ever hit. Use an explicit breakpoint at the end of the static prefix instead.
+
+## The 20-block lookback
+
+A read only finds entries that an earlier request wrote at a breakpoint. For each breakpoint the API checks at most 20 positions backward, counting the breakpoint itself. Consecutive `tool_use` blocks count as one position, and so do consecutive `tool_result` blocks.
+
+Consequence: if a turn adds 20 or more blocks past your last write, the lookback misses it and you pay for a fresh write. Add a second breakpoint closer to the end of the stable history early, so a write accumulates there before you need it.
 
 ## Things that silently break caching
 
@@ -62,30 +73,26 @@ const total = cache_creation_input_tokens + cache_read_input_tokens + input_toke
 const hitRate = cache_read_input_tokens / total
 ```
 
-A healthy agent loop runs **> 0.85** hit rate steady-state. Below 0.5 means the prefix is unstable - go find the timestamp.
+If `cache_creation_input_tokens` and `cache_read_input_tokens` are both 0, the prompt was not cached (usually below the model's minimum). If creation stays high and reads stay at 0 across requests, the prefix is unstable: go find the timestamp.
 
 ## Sizing for the cache
 
-The cache has a **1024-token minimum** per breakpoint (varies by model - check docs). A breakpoint on a 200-token section wastes the breakpoint. Either bundle small sections together or drop the breakpoint.
+Each model has a minimum cacheable prompt length, and a shorter prompt is processed without caching and without an error. The minimum varies by model (512 tokens for Opus 5.5, Sonnet 5.5 and Haiku 5.5; higher for older models). See the minimum-prompt-length table under "Cache limitations" on the API prompt caching page. Bundle small sections together or drop the breakpoint.
 
 ## TTL behavior
 
-- **5-minute TTL, refreshed on every hit.** A steadily used session keeps its cache warm indefinitely.
-- **First call in > 5 min eats the miss.** This is why polling loops (`ScheduleWakeup`, etc.) should pick intervals of either < 270s (stay warm) or > 1200s (amortize the miss). 5-minute polls are the worst case - a miss on every tick.
+- **5-minute default TTL, refreshed at no extra cost on every hit.** A steadily used session keeps its cache warm.
+- **The lifetime is measured from the start of the request**, so a slow response eats into it.
+- **1-hour TTL:** `cache_control: { type: 'ephemeral', ttl: '1h' }`. Cache writes cost 2x base input price instead of 1.25x (see the Pricing table). Use it when calls are more than 5 minutes apart, such as polling loops or sessions with long human pauses. A 400 is returned if the last block has an explicit `cache_control` with a different TTL than automatic caching.
+- **A cache entry exists only after the first response starts.** For parallel requests, wait for the first response before sending the rest.
 
 ## Patterns specific to agents
 
-- **Subagents share no cache with the parent.** Each dispatch is a fresh conversation. Keep subagent system prompts small and stable; they pay the miss every time.
+- **Subagents start a fresh conversation.** The parent history is not in their prefix. Keep subagent system prompts and tools identical across dispatches so the stable part can hit.
 - **Tool-result feedback loops cache well.** The tool call + tool result stay in the append-only history, so the next turn hits on everything up to and including the result.
 - **Plan-then-execute beats interleaved reasoning.** If the agent plans in one long turn then executes in short turns, each execute turn caches against the long plan. Interleaved thought-action-thought restarts the "reasoning" every turn and misses more.
-
-## What this buys
-
-- 80%+ input cost reduction on typical agent workloads.
-- 30–50% latency reduction on repeat turns.
-- Much smaller spread between cheap and expensive sessions - billing becomes predictable.
 
 ## Cross-references
 
 - The `claude-api` skill (available in this environment) includes prompt caching by default in scaffolded apps.
-- The agent-starter `ScheduleWakeup` guidance already warns against 5-minute intervals for the same TTL reason.
+- API reference: the "Prompt caching" page in the Claude API docs (pricing, minimums, lookback, invalidation table).
