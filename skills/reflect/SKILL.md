@@ -1,7 +1,6 @@
 ---
 name: reflect
-description: Per-project self-improvement - reads the .harness ledger and feedback memories, then proposes gated rule/threshold/ADR changes so the project stops repeating mistakes. Run periodically.
-user_invocable: true
+description: Turn the project's .harness ledger and feedback memories into proposed rule, threshold, lint, or ADR changes so the project stops repeating mistakes, applying only what the developer approves. Use when guardrail hooks keep firing on the same things, after a stretch of corrections from the developer, or on a periodic improvement pass.
 allowed-tools:
   - Read
   - Write
@@ -19,15 +18,16 @@ into durable improvements. Nothing is applied without the developer's approval.
 ## Phase 1 - Orient (gather signal)
 
 - Run the stats script over the ledger:
-  `~/.claude/hooks/harness-ledger-stats.sh --ledger .harness/ledger.jsonl --min-recurr 3`
-  If that path doesn't exist, the hooks aren't installed at `~/.claude/hooks/` - run the
-  copy from wherever this project keeps them. If the script prints all zeros there is no
-  ledger yet (no signal captured) - stop; there is nothing to reflect on.
+  `"${CLAUDE_PLUGIN_ROOT}/hooks/harness-ledger-stats.sh" --ledger .harness/ledger.jsonl --min-recurr 3`
+  If `${CLAUDE_PLUGIN_ROOT}` appears unexpanded (this skill is not running as the plugin),
+  use `~/.claude/hooks/harness-ledger-stats.sh`, which exists after `install.sh`. If neither
+  path exists, run the copy from wherever this project keeps the hooks. If the script prints
+  all zeros there is no ledger yet (no signal captured) - stop; there is nothing to reflect on.
 - Read the current project rules in `CLAUDE.md` so you improve them rather than duplicate.
 - Read recent `feedback`-type memory files - these are the developer's explicit
-  corrections and are the highest-value signal. Locate the memory directory first
-  (it sits next to `MEMORY.md`; `find . -name MEMORY.md` if unsure), then
-  `grep -l 'type: feedback' <memory-dir>/*.md`.
+  corrections and are the highest-value signal. The memory directory is
+  `~/.claude/projects/<project>/memory/`, or the `autoMemoryDirectory` setting when set.
+  Then `grep -l 'type: feedback' <memory-dir>/*.md`.
 - Read the most recent `.harness/reflections/*.md` report (if any) to recall the last
   metric snapshot and what was already changed.
 
@@ -55,7 +55,7 @@ Present all proposals together as a numbered list with the concrete change for e
 ## Phase 4 - Gate & Record
 
 - Ask the developer to approve, edit, or reject each proposal (like `/remember`).
-- Apply only the approved ones, then commit them (use `/commit`).
+- Apply only the approved ones, then commit them.
 - Create `.harness/reflections/` if needed (`mkdir -p .harness/reflections`), then write a
   reflection report to `.harness/reflections/YYYY-MM-DD.md` containing:
   - the full stats output (the **metric snapshot**, so the next reflection can compare),
