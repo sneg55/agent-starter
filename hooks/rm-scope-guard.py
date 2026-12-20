@@ -6,7 +6,8 @@ import shlex
 import subprocess
 import sys
 
-SEPARATORS = {";", "&", "&&", "|", "||", "\n"}
+SEPARATOR_CHARS = set(";&|\n")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_][\w.-]*))")
 REDIRECTIONS = {">", ">>", "<", "<<", "<<<", "&>", ">&", "2>", "2>>", "1>", "1>>"}
 WRAPPERS = {"sudo", "command", "env", "builtin", "exec", "time", "nice", "ionice", "doas"}
 RM_NAMES = {"rm", "\\rm", "/bin/rm", "/usr/bin/rm"}
@@ -29,13 +30,77 @@ def log_event(target, detail):
         return
 
 
+def heredoc_body_end(command, position, pending):
+    for strip_tabs, delimiter in pending:
+        while True:
+            if position > len(command):
+                return None
+            line_end = command.find("\n", position)
+            line = command[position:] if line_end == -1 else command[position:line_end]
+            following = len(command) + 1 if line_end == -1 else line_end + 1
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                position = following
+                break
+            if line_end == -1:
+                return None
+            position = following
+    return min(position, len(command))
+
+
+def strip_heredoc_bodies(command):
+    kept = []
+    pending = []
+    quote = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "\\" and quote != "'":
+            kept.append(command[index : index + 2])
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif command.startswith("<<<", index):
+            kept.append("<<<")
+            index += 3
+            continue
+        elif command.startswith("<<", index):
+            match = HEREDOC_START.match(command, index)
+            if match:
+                delimiter = next(group for group in match.groups()[1:] if group is not None)
+                pending.append((match.group(1) == "-", delimiter))
+                kept.append(match.group(0))
+                index = match.end()
+                continue
+        elif char == "\n" and pending:
+            body_end = heredoc_body_end(command, index + 1, pending)
+            if body_end is None:
+                return command
+            kept.append("\n")
+            index = body_end
+            pending = []
+            continue
+        kept.append(char)
+        index += 1
+    return command if pending else "".join(kept)
+
+
+def is_separator(token):
+    return bool(token) and set(token) <= SEPARATOR_CHARS
+
+
 def tokenize(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    command = command.replace("\\\n", " ")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     try:
         return list(lexer)
     except ValueError:
-        return command.split()
+        return re.findall(r"\n|[^\s]+", command)
 
 
 def strip_redirections(tokens):
@@ -79,7 +144,7 @@ def next_directory(segment, cwd):
 def rm_invocations(command, cwd):
     segment = []
     for token in tokenize(command) + [";"]:
-        if token in SEPARATORS:
+        if is_separator(token):
             clean = strip_redirections(segment)
             arguments = rm_arguments(clean)
             if arguments is not None:
@@ -153,7 +218,7 @@ def main():
     except (json.JSONDecodeError, ValueError):
         return 0
 
-    command = (payload.get("tool_input", {}) or {}).get("command", "") or ""
+    command = strip_heredoc_bodies((payload.get("tool_input", {}) or {}).get("command", "") or "")
     if not command or not RM_PATTERN.search(command):
         return 0
 

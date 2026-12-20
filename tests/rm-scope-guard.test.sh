@@ -67,6 +67,27 @@ assert_eq 2 "$(run_guard "$RM -rf ../sibling >/dev/null")" \
 assert_eq 0 "$(printf 'not json' | python3 "$HOOK" >/dev/null 2>&1; echo $?)" \
   "malformed payload fails open"
 
+TAB=$(printf '\t')
+NL=$'\n'
+assert_eq 0 "$(run_guard "cat <<'EOF' > notes.txt${NL}run $RM -rf /tmp/x later${NL}EOF")" \
+  "a quoted heredoc body is text, not a command"
+assert_eq 0 "$(run_guard "git commit -F - <<EOF${NL}fix: $RM -rf /etc no longer${NL}EOF")" \
+  "an unquoted heredoc body is text, not a command"
+assert_eq 0 "$(run_guard "cat <<-EOF${NL}${TAB}$RM -rf /etc${NL}${TAB}EOF")" \
+  "a tab-stripped heredoc body is text, not a command"
+assert_eq 0 "$(run_guard "cat <<A <<B${NL}$RM /etc/a${NL}A${NL}$RM /etc/b${NL}B")" \
+  "two heredocs on one line are both skipped"
+assert_eq 2 "$(run_guard "cat <<EOF${NL}hi${NL}EOF${NL}$RM -rf /etc/hosts")" \
+  "rm after a heredoc ends is still judged"
+assert_eq 2 "$(run_guard "echo \"<<EOF\"${NL}$RM -rf /etc/hosts")" \
+  "a heredoc marker inside quotes does not hide the next line"
+assert_eq 2 "$(run_guard "cat <<EOF${NL}$RM -rf /etc/hosts")" \
+  "an unterminated heredoc does not hide the rest of the command"
+assert_eq 2 "$(run_guard "cd /etc${NL}$RM -rf hosts")" \
+  "a newline separates commands for cd tracking"
+assert_eq 2 "$(run_guard "$RM -rf \\${NL}  /etc/hosts")" \
+  "a line continuation keeps the target with its rm"
+
 PROJ="$WORK/proj"
 mkdir -p "$PROJ/sub" "$WORK/other"
 git init -q "$PROJ"
