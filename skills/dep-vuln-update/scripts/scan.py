@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 LOCKFILE_NAMES = {
@@ -20,6 +21,8 @@ REQUIREMENTS_RE = re.compile(r"^requirements[\w.-]*\.txt$")
 CACHE_DIR = Path.home() / ".claude" / "cache" / "dep-vuln"
 IGNORE_FILE = Path.home() / ".claude" / "state" / "dep-vuln-ignore.json"
 SCAN_TIMEOUT_S = 75
+FETCH_TIMEOUT_S = 30
+WORKTREE = "working tree"
 MAX_CONTEXT_LINES = 20
 
 TRIGGERS = [
@@ -30,8 +33,8 @@ TRIGGERS = [
 ]
 
 
-def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], check=False, capture_output=True, text=True, timeout=15)
+def git(root, *args, timeout=15):
+    return subprocess.run(["git", "-C", str(root), *args], check=False, capture_output=True, text=True, timeout=timeout)
 
 
 def repo_root(start):
@@ -39,17 +42,68 @@ def repo_root(start):
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
 
 
+def is_lockfile(rel):
+    name = os.path.basename(rel)
+    return name in LOCKFILE_NAMES or bool(REQUIREMENTS_RE.match(name))
+
+
 def tracked_lockfiles(root):
     out = git(root, "ls-files", "-z")
     if out.returncode != 0:
         return []
+    return sorted(root / rel for rel in out.stdout.split("\0") if rel and is_lockfile(rel) and (root / rel).is_file())
+
+
+def remote_default_branch(root):
+    head = git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    if head.returncode == 0 and head.stdout.strip().startswith("origin/"):
+        return head.stdout.strip()[len("origin/"):]
+    try:
+        symref = git(root, "ls-remote", "--symref", "origin", "HEAD", timeout=FETCH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        symref = None
+    if symref and symref.returncode == 0:
+        m = re.search(r"^ref: refs/heads/(\S+)\s+HEAD", symref.stdout, re.M)
+        if m:
+            return m.group(1)
+    for branch in ("main", "master"):
+        if git(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}").returncode == 0:
+            return branch
+    return None
+
+
+def fetch_remote_ref(root):
+    if git(root, "remote", "get-url", "origin").returncode != 0:
+        return None, "no origin remote"
+    branch = remote_default_branch(root)
+    if not branch:
+        return None, "origin's default branch not found"
+    ref = f"origin/{branch}"
+    try:
+        fetched = git(root, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{ref}", timeout=FETCH_TIMEOUT_S).returncode == 0
+    except subprocess.TimeoutExpired:
+        fetched = False
+    sha = git(root, "rev-parse", "-q", "--short", "--verify", f"refs/remotes/{ref}^{{commit}}")
+    if sha.returncode != 0:
+        return None, f"{ref} could not be fetched"
+    return ref, f"{ref} {sha.stdout.strip()}" + ("" if fetched else ", fetch failed so it may be stale")
+
+
+def lockfiles_at(root, ref, dest):
+    out = git(root, "ls-tree", "-r", "-z", "--name-only", ref)
+    if out.returncode != 0:
+        raise RuntimeError(f"cannot list {ref}: {out.stderr.strip()}")
     paths = []
     for rel in out.stdout.split("\0"):
-        name = os.path.basename(rel)
-        if name in LOCKFILE_NAMES or REQUIREMENTS_RE.match(name):
-            full = root / rel
-            if full.is_file():
-                paths.append(full)
+        if not rel or not is_lockfile(rel):
+            continue
+        blob = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"], check=False, capture_output=True, timeout=15)
+        if blob.returncode != 0:
+            continue
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob.stdout)
+        paths.append(target)
     return sorted(paths)
 
 
@@ -118,26 +172,42 @@ def collect(root, report, ignores):
     return sorted(merged.values(), key=lambda f: (not f["fixed"], SEVERITY_RANK.get(f["severity"].upper(), 4), f["name"]))
 
 
-def scan(root, use_cache):
-    lockfiles = tracked_lockfiles(root)
+def scan_files(root, base, lockfiles, label, use_cache):
     if not lockfiles:
-        return lockfiles, None, []
+        return [], None, []
     digest = hashlib.sha256(str(root).encode())
     digest.update(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d").encode())
+    digest.update(label.encode())
     for path in lockfiles:
-        digest.update(str(path).encode())
+        digest.update(os.path.relpath(path, base).encode())
         digest.update(path.read_bytes())
     state_key = digest.hexdigest()[:24]
     cache_file = CACHE_DIR / f"{state_key}.json"
     if use_cache and cache_file.is_file():
         findings = json.loads(cache_file.read_text())
     else:
-        findings = collect(root, run_osv(lockfiles), set())
+        findings = collect(base, run_osv(lockfiles), set())
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(findings))
     ignores = load_ignores(root)
     kept = [f for f in findings if not ({f["id"], *f["aliases"]} & ignores)]
-    return lockfiles, state_key, kept
+    return [os.path.relpath(p, base) for p in lockfiles], state_key, kept
+
+
+def scan(root, use_cache, ref=None, worktree=False):
+    if not worktree and not ref:
+        ref, label = fetch_remote_ref(root)
+        if not ref:
+            worktree, label = True, f"{WORKTREE}, {label}"
+    elif worktree:
+        label = WORKTREE
+    else:
+        label = ref
+    if worktree:
+        return (*scan_files(root, root, tracked_lockfiles(root), label, use_cache), label)
+    with tempfile.TemporaryDirectory(prefix="dep-vuln-") as tmp:
+        base = Path(tmp).resolve()
+        return (*scan_files(root, base, lockfiles_at(root, ref, base), label, use_cache), label)
 
 
 SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "LOW": 3}
@@ -225,7 +295,7 @@ def hook_main():
             print(json.dumps({"systemMessage": "dep-vuln: osv-scanner not installed, skipped (https://google.github.io/osv-scanner/installation/)"}))
         return 0
     try:
-        _, state_key, findings = scan(root, use_cache=True)
+        _, state_key, findings, label = scan(root, use_cache=True)
     except (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError) as exc:
         if first_time(session, "scan-error:" + hashlib.sha256(str(root).encode()).hexdigest()[:12]):
             print(json.dumps({"systemMessage": f"dep-vuln: scan skipped in {root.name}: {exc}"}))
@@ -241,7 +311,7 @@ def hook_main():
         lines.append(f"- ... {len(rollup) - MAX_CONTEXT_LINES} more packages (run {Path(__file__)} --repo {root})")
     gate = "commit" if kind == "commit" else "merge request"
     context = (
-        f"dep-vuln check at {gate} time in {root}: {len(findings)} open advisories, {len(fixable)} with a fixed version.\n"
+        f"dep-vuln check at {gate} time in {root} ({label}): {len(findings)} open advisories, {len(fixable)} with a fixed version.\n"
         + "\n".join(lines)
         + "\nThe command was not blocked. Tell the user in one line that they can run "
         "/dep-vuln-update to fix them. Do not start fixing unless they run it."
@@ -258,14 +328,14 @@ def cli_main(args):
     if not root:
         print(f"not a git repo: {args.repo}", file=sys.stderr)
         return 2
-    lockfiles, _, findings = scan(root, use_cache=not args.no_cache)
+    lockfiles, _, findings, label = scan(root, use_cache=not args.no_cache, ref=args.ref, worktree=args.worktree)
     if args.json:
-        print(json.dumps({"root": str(root), "lockfiles": [os.path.relpath(p, root) for p in lockfiles], "findings": findings}, indent=1))
+        print(json.dumps({"root": str(root), "scanned": label, "lockfiles": lockfiles, "findings": findings}, indent=1))
     elif args.detail:
         for f in findings:
             print(format_line(f))
     else:
-        print(f"{root}: {len(lockfiles)} tracked lockfiles, {len(findings)} open advisories")
+        print(f"{root} @ {label}: {len(lockfiles)} tracked lockfiles, {len(findings)} open advisories")
         for line in package_rollup(findings):
             print(line)
     return 1 if any(minimal_fix(f) for f in findings) else 0
@@ -278,6 +348,9 @@ def main():
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--detail", action="store_true")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--ref")
+    target.add_argument("--worktree", action="store_true")
     args = parser.parse_args()
     return hook_main() if args.hook else cli_main(args)
 

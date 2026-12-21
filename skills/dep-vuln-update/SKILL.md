@@ -11,7 +11,7 @@ Clear known advisories with the smallest change that removes them, prove the rep
 
 ## How it is triggered
 
-By the user typing `/dep-vuln-update` (Claude does not start it on its own), or through the opt-in commit gate. `./install.sh --with-dep-vuln-gate` copies `scripts/scan.py` to `~/.claude/hooks/dep-vuln-scan.py` and wires it as a `PreToolUse` hook on Bash that runs whenever a command contains `git commit`, `gh pr create`, `glab mr create`, or `merge_request.create`. It scans only lockfiles tracked by git in that repo, so `.claude/worktrees`, `node_modules` and other clones are skipped. Results are cached per lockfile content per UTC day, and the hook reports a given lockfile state at most once per session per gate (commit, merge request). It never blocks the command.
+By the user typing `/dep-vuln-update` (Claude does not start it on its own), or through the opt-in commit gate. `./install.sh --with-dep-vuln-gate` copies `scripts/scan.py` to `~/.claude/hooks/dep-vuln-scan.py` and wires it as a `PreToolUse` hook on Bash that runs whenever a command contains `git commit`, `gh pr create`, `glab mr create`, or `merge_request.create`. It fetches the default branch of `origin` and scans the lockfiles committed there, so a stale or feature-branch checkout does not report advisories that are already fixed upstream. Only lockfiles tracked by git count, so `.claude/worktrees`, `node_modules` and other clones are skipped. With no `origin`, or when the default branch cannot be found, it scans the working tree and says so; when the fetch fails it scans the last fetched copy and marks it as possibly stale. Results are cached per lockfile content per UTC day, and the hook reports a given lockfile state at most once per session per gate (commit, merge request). It never blocks the command.
 
 Requires [osv-scanner](https://google.github.io/osv-scanner/installation/) on PATH. The scan sends package names and versions to the OSV.dev API.
 
@@ -19,14 +19,14 @@ When the hook output lands in context: finish the commit or MR the user asked fo
 
 ## Workflow
 
-1. **Scan.** `python3 -I "${CLAUDE_SKILL_DIR}/scripts/scan.py" --repo <root> --no-cache` gives one line per package with the version that clears all its advisories. `--detail` lists each advisory, `--json` gives the raw findings. Exit 1 means something fixable remains.
-2. **Isolate.** In a shared main checkout, ask before editing whether to work in a fresh worktree. Use a branch named `deps/vuln-YYYY-MM-DD`.
+1. **Scan.** `python3 -I "${CLAUDE_SKILL_DIR}/scripts/scan.py" --repo <root> --no-cache` fetches `origin`'s default branch and gives one line per package with the version that clears all its advisories. The first line names the ref and commit it scanned. `--ref <ref>` scans another committed ref, `--worktree` scans the files in the checkout. `--detail` lists each advisory, `--json` gives the raw findings. Exit 1 means something fixable remains. Plan the work from the `origin` scan, not from a local checkout, which can be far behind.
+2. **Isolate.** Work on a branch named `deps/vuln-YYYY-MM-DD` cut from `origin`'s default branch, so the files you change are the ones the scan read. In a shared main checkout, ask before editing whether to work in a fresh worktree.
 3. **Triage.** Fix in this order: CRITICAL and HIGH with a fix, then the rest with a fix. Skip `no fix yet`. Anything marked `MAJOR BUMP` goes on a list for the user and is not applied without their call. Dev-only tooling (docs sites, test runners) still gets fixed when the bump is minor, since it is cheap.
 4. **Fix, smallest first.**
    - Direct dependency: raise it to the `clears at` version, or the lowest version in the same major that satisfies it. Keep the existing range style (`^`, `~`, pinned).
    - Transitive dependency: first try updating the parent within its range (`pnpm update <parent>`, `npm update <parent>`, `uv lock --upgrade-package <pkg>`, `cargo update -p <pkg>`). If the parent's range blocks it, add an override scoped to the vulnerable package.
    - Never run a blanket `update --latest` or regenerate the whole lockfile.
-5. **Verify.** Run the repo's own install, typecheck, lint, test and build commands (read `package.json` scripts, `Makefile`, `pyproject.toml`, CI config to find them). Then rerun the scan with `--no-cache` and confirm the targeted advisories are gone. A fix that does not clear the advisory, or breaks a test, is reverted and reported, not committed.
+5. **Verify.** Run the repo's own install, typecheck, lint, test and build commands (read `package.json` scripts, `Makefile`, `pyproject.toml`, CI config to find them). Then rerun the scan with `--no-cache --worktree` (the fixes are not on `origin` yet) and confirm the targeted advisories are gone. A fix that does not clear the advisory, or breaks a test, is reverted and reported, not committed.
 6. **Commit.** One commit per repo. Subject `deps: clear N advisories (pkg@from -> to, ...)`, body lists each GHSA/CVE id cleared. Push and open an MR only when the user says so.
 7. **Report.** Short table: cleared, reverted (with the failing command), major bumps waiting on the user, no fix available.
 
