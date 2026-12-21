@@ -115,7 +115,7 @@ Ready-to-use hook scripts in [`hooks/`](hooks/). The plugin wires seven default 
 | `check-new-comments.py` | Write/Edit/MultiEdit | Opt-in (`--with-comment-guard`): blocks edits that add comments or docstrings. Toolchain directives pass. |
 | `check-em-dash.py` | Write/Edit | Opt-in (`--with-em-dash-guard`): flags em dashes in `.md` / `.mdx` / `.markdown`. |
 | `suggest-claude-md-update.sh` | Stop | Opt-in (`--with-claude-md-nudge`): once per session, after 3+ guardrail events, has Claude propose `CLAUDE.md` lines for your approval. |
-| `dep-vuln-scan.py` | Bash | Opt-in (`--with-dep-vuln-gate`): on `git commit` and PR/MR creation, reports known advisories in tracked lockfiles. Never blocks. Needs osv-scanner. |
+| `dep-vuln-scan.py` | Bash | Opt-in (`--with-dep-vuln-gate`): on `git commit` and PR/MR creation, reports known advisories in the lockfiles on `origin`'s default branch, fetched first. Never blocks. Needs osv-scanner. |
 | `lib/log-event.sh` | called by hooks | Appends one JSON event to `.harness/ledger.jsonl` (the loop's signal capture). |
 | `harness-ledger-stats.sh` | on demand | Computes the `recurring_events` metric over the ledger, merged across worktrees. |
 

@@ -73,4 +73,41 @@ assert_eq 1 "$(printf '%s' "$out" | jq -r '.systemMessage' | grep -c 'osv-scanne
 out=$(run_hook "$BARE_PATH" "git commit -m y" "$REPO" s5)
 assert_eq "" "$out" "missing osv-scanner is reported once per session"
 
+mkdir -p "$WORK/content-bin"
+cat > "$WORK/content-bin/osv-scanner" <<EOF
+#!/bin/sh
+lock=""
+prev=""
+for arg in "\$@"; do [ "\$prev" = "-L" ] && lock="\$arg"; prev="\$arg"; done
+if grep -q lodash "\$lock" 2>/dev/null; then cat "$WORK/osv.json"; exit 1; fi
+echo '{"results": []}'
+EOF
+chmod +x "$WORK/content-bin/osv-scanner"
+CONTENT_PATH="$WORK/content-bin:/usr/bin:/bin"
+
+gitq() { git -c user.email=t@example.com -c user.name=t -c init.defaultBranch=main "$@"; }
+gitq init -q --bare "$WORK/origin.git"
+gitq clone -q "$WORK/origin.git" "$WORK/upstream" 2>/dev/null
+printf '{"name": "clean"}\n' > "$WORK/upstream/package-lock.json"
+gitq -C "$WORK/upstream" add package-lock.json
+gitq -C "$WORK/upstream" commit -q -m clean
+gitq -C "$WORK/upstream" push -q origin HEAD:main
+gitq clone -q "$WORK/origin.git" "$WORK/stale"
+STALE=$(cd "$WORK/stale" && pwd -P)
+printf '{"name": "lodash 4.17.20"}\n' > "$WORK/upstream/package-lock.json"
+gitq -C "$WORK/upstream" commit -q -am vulnerable
+gitq -C "$WORK/upstream" push -q origin HEAD:main
+
+HOME="$WORK/home" PATH="$CONTENT_PATH" "$PY" "$SCAN" --repo "$STALE" --no-cache > "$WORK/origin.out"
+assert_eq 1 "$(grep -c 'lodash@4.17.20' "$WORK/origin.out")" "a stale checkout is scanned at origin's default branch, fetched first"
+assert_eq 1 "$(grep -c 'origin/main' "$WORK/origin.out")" "the report names the ref it scanned"
+assert_eq 0 "$(grep -c 'lodash' "$WORK/stale/package-lock.json")" "the scan does not touch the checkout"
+
+HOME="$WORK/home" PATH="$CONTENT_PATH" "$PY" "$SCAN" --repo "$STALE" --no-cache --worktree > "$WORK/worktree.out"
+assert_eq 0 "$(grep -c 'lodash' "$WORK/worktree.out")" "--worktree scans the checkout's own files"
+assert_eq 1 "$(grep -c 'working tree' "$WORK/worktree.out")" "--worktree says it scanned the working tree"
+
+out=$(run_hook "$CONTENT_PATH" "git commit -m x" "$STALE" s6)
+assert_eq 1 "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' | grep -c 'origin/main')" "the commit gate scans origin too"
+
 exit "$ASSERT_FAILED"
